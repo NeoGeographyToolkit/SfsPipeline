@@ -7,6 +7,7 @@ KPL/MK
                     '/path/to/isisdata/lro' )
 
    KERNELS_TO_LOAD = (
+      '$lro/kernels/ck/lrolc_2009181_2009213_v10.bc'
       '$lro/kernels/ck/lrolc_2009212_2009244_v07.bc'
       '$lro/kernels/ck/lrolc_2009243_2009274_v05.bc'
       '$lro/kernels/ck/lrolc_2009273_2009305_v02.bc'
@@ -17,6 +18,7 @@ KPL/MK
       '$lro/kernels/ck/lrolc_2010059_2010091_v02.bc'
       '$lro/kernels/ck/lrolc_2010090_2010121_v02.bc'
       '$lro/kernels/ck/lrolc_2010120_2010152_v03.bc'
+      '$lro/kernels/ck/lrolc_2010151_2010182_v02.bc'
       '$lro/kernels/ck/lrolc_2010181_2010213_v02.bc'
       '$lro/kernels/ck/lrolc_2010212_2010244_v03.bc'
       '$lro/kernels/ck/lrolc_2010243_2010274_v03.bc'
@@ -32,6 +34,7 @@ KPL/MK
       '$lro/kernels/ck/lrolc_2011273_2011305_v03.bc'
       '$lro/kernels/ck/lrolc_2011304_2011335_v02.bc'
       '$lro/kernels/ck/lrolc_2011334_2012001_v05.bc'
+      '$lro/kernels/ck/lrolc_2012121_2012153_v05.bc'
       '$lro/kernels/ck/lrolc_2012152_2012183_v05.bc'
       '$lro/kernels/ck/lrolc_2012182_2012214_v06.bc'
       '$lro/kernels/ck/lrolc_2012213_2012245_v07.bc'
