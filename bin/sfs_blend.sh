@@ -22,8 +22,8 @@
 #   currDir   work dir to cd into (project root), pass as $(pwd)
 #
 # Env (optional):
-#   OUT_BLEND            output blended DEM (default <sfsDem stem>.blend.tif)
-#   OUT_WEIGHT           output blend weight (default <sfsDem stem>.weight.tif)
+#   OUT_BLEND            output blended DEM (default <sfsDem stem>_blend.tif)
+#   OUT_WEIGHT           output blend weight (default <sfsDem stem>_weight.tif)
 #   SHADOW_THRESHOLD     image threshold for lit vs shadow (default 0.005)
 #   LIT_BLEND_LENGTH     blend length into lit area in pixels (default 20)
 #   SHADOW_BLEND_LENGTH  blend length into shadow in pixels (default 20)
@@ -63,8 +63,8 @@ shadowBlend=${SHADOW_BLEND_LENGTH:-20}
 weightBlur=${WEIGHT_BLUR_SIGMA:-10}
 
 stem=${sfsDem%.tif}
-outBlend=${OUT_BLEND:-${stem}.blend.tif}
-outWeight=${OUT_WEIGHT:-${stem}.weight.tif}
+outBlend=${OUT_BLEND:-${stem}_blend.tif}
+outWeight=${OUT_WEIGHT:-${stem}_weight.tif}
 
 out=output_$(basename "$stem").blend.txt
 echo "sfs_blend: ref=$refDem sfs=$sfsDem maxLit=$maxLit -> $outBlend (log $out)"
