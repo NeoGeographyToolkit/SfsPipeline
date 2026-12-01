@@ -1063,11 +1063,9 @@ qsub -V -m n -r n -N sfs_blend -q normal -W group_list=$groupName -j oe -S /bin/
   -- sfs_blend.sh ref/lola_1mpp.tif sfs_dem.tif max_lit.tif $(pwd)
 ```
 
-`sfs_blend.sh` defaults to `SHADOW_FILL_MODE=lola-curved`, which fills the
-holes with the per-pixel minimum of the SfS, LOLA, and a surface grown from the
-surrounding SfS that curves gently downward, so LOLA does not pop up above
-the terrain. This needs an ASP build that supports `sfs_blend
---shadow-fill-mode`. Set `SHADOW_FILL_MODE=lola` for a plain LOLA fill.
+`sfs_blend.sh` defaults to `SHADOW_FILL_MODE=lola`, which fills the holes with
+the plain LOLA DEM. The `lola-curved` mode can dig spurious pits below both the
+SfS and LOLA on shadowed crater floors, so it is not recommended for now.
 
 Inspect the blended DEM's hillshade. The fill in some shadowed areas may need
 to be touched up. Because the blend is local, a chosen area can be re-blended
