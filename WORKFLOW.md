@@ -654,7 +654,10 @@ cut -d' ' -f1 lists/gsd_lt1.75.txt                                            \
   | perl -p -e "s#^.*?(M\d+[LR]E).*?\n#map_htdem/\$1.cal.echo.map.tr1.tif\n#" \
   | grep -vF -f lists/removed_ids.txt > lists/sel_input_map.txt
 
-sfs_select_full_site.sh lists/sel_input_map.txt lists/azimuth.txt selection $(pwd) 0.01 28
+qsub -V -m n -r n -N sfs_select -q normal                \
+  -W group_list=$groupName -j oe -S /bin/bash            \
+  -l select=1:ncpus=28:model=bro_ele -l walltime=1:00:00 \
+  -- sfs_select_full_site.sh lists/sel_input_map.txt lists/azimuth.txt selection $(pwd) 0.01 28
 
 cat selection/all_extra.txt                                     \
   | perl -p -e "s#^.*?(M\d+[LR]E).*?\n#img/\$1.cal.echo.cub\n#" \
@@ -811,7 +814,9 @@ to force a GCP for every image, not just the large-shift ones):
 First recompute exposures over the full set on the final `sfs_dem`.
 
 ```bash
-sfs_exposures.sh lists/filtered_images.txt ba_htdem/run sfs_dem.tif exposures_all $(pwd)
+qsub -V -m n -r n -N sfs_exp_all -q normal -W group_list=$groupName -j oe -S /bin/bash \
+  -l select=1:ncpus=28:model=bro_ele -l walltime=2:00:00 \
+  -- sfs_exposures.sh lists/filtered_images.txt ba_htdem/run sfs_dem.tif exposures_all $(pwd)
 ```
 
 Then render and align, one GCP per image.
@@ -820,7 +825,7 @@ Then render and align, one GCP per image.
 qsub -V -m n -r n -N sim_align -q normal -W group_list=$groupName -j oe -S /bin/bash \
   -l select=1:ncpus=28:model=bro_ele -l walltime=8:00:00 \
   -v "ALIGN_THRESH=0,EXPOSURES_PREFIX=exposures_all/run" \
-  -- batch_sfs_sim.sh lists/filtered_images.txt 1 99999 sfs_dem.tif lronac_all \
+  -- batch_sfs_sim.sh lists/filtered_images.txt 1 99999 sfs_dem.tif img \
      ba_htdem sim_eval $(pwd)
 ```
 
@@ -1095,7 +1100,7 @@ correlation of errors). Until that variance/covariance path is settled, ship the
 Tile the final blended SfS DEM onto the same tile grid.
 
 ```bash
-tile_dem.py sfs_dem_blend.tif 4000 4000 tiles_blend 200
+tile_dem.py sfs_dem.blend.tif 4000 4000 tiles_blend 200
 ```
 
 Run the uncertainty pass with `estimError=1`, over the tiles from the blend, not
@@ -1125,9 +1130,9 @@ per-image ortho sets, and the disparity illustration. Do not scatter the ortho s
 into peer directories that refer back to the parent, so the whole delivery tars and
 ships as one unit:
 
-- Terrains: `sfs_dem.tif` (raw SfS), `sfs_dem_blend.tif` (blended with LOLA) and its
-  hillshade `sfs_dem_blend_hill.tif`, `sfs_dem_weight.tif`, `lola_1mpp.tif`, and the
-  `sfs_dem_blend_lola-diff.tif` geodiff, and `height_uncertainty.tif`.
+- Terrains: `sfs_dem.tif` (raw SfS), `sfs_dem.blend.tif` (blended with LOLA) and its
+  hillshade `sfs_dem.blend_hill.tif`, `sfs_dem_weight.tif`, `lola_1mpp.tif`, and the
+  `sfs_dem.blend_lola-diff.tif` geodiff, and `height_uncertainty.tif`.
 - Ortho mosaics: `max_lit_mosaic.tif` and `average_mosaic.tif`, on the same grid.
 - Image-id lists: `bundle_adjust_image_ids.txt` (the full bundle-adjust input) and
   `sfs_image_ids.txt` (the SfS subset). Ship both as text. Deliver as images and
