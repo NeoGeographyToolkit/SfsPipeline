@@ -142,7 +142,11 @@ def process_product(pid, out_dir, use_polar=False):
     if not os.path.exists(img_path):
       fetch_script = find_fetch_tool()
       cmd_fetch = f"{fetch_script} {pid} {out_dir}"
-      run_cmd(cmd_fetch, env=env_isis)
+      # Fetch with the caller's environment, not env_isis: with $ISISROOT/lib
+      # on LD_LIBRARY_PATH, the system curl loads the ISIS environment's
+      # libcurl and fails with "curl: (4) A requested feature, protocol or
+      # option was not found built-in in this libcurl".
+      run_cmd(cmd_fetch, env=os.environ.copy())
 
     # Ingest with lronac2isis
     tool_ingest = find_tool("lronac2isis", prefer_dirs=[ISISROOT])
