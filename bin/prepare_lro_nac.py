@@ -255,11 +255,18 @@ def main():
 
   validate_env()
   os.makedirs(args.outdir, exist_ok=True)
+  failed = []
   for pid in pids:
     try:
       process_product(pid, args.outdir, use_polar=args.usgs_polar)
     except Exception as e:
       print(f"Error processing {pid}: {e}")
+      failed.append(pid)
+
+  # Keep going past a failed product, but exit nonzero so callers notice
+  if failed:
+    sys.exit(f"prepare_lro_nac.py: {len(failed)} of {len(pids)} products failed: "
+             + " ".join(failed))
 
 if __name__ == "__main__":
   main()
