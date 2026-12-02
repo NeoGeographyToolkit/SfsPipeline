@@ -207,7 +207,7 @@ def process_product(pid, out_dir, use_polar=False):
   tool_camtest = find_tool("cam_test", prefer_dirs=[SP])
   cmd_camtest = f"{tool_camtest} --image {final_cub} --cam1 {final_cub} --cam2 {final_json} --sample-rate 5000"
   try:
-    out_test = run_cmd(cmd_camtest, env=env_asp, cwd=out_dir)
+    out_test = run_cmd(cmd_camtest, env=env_asp)
     for line in out_test.splitlines():
       if "pixel diff" in line or "diff norm" in line or "diff (meters)" in line or "Median:" in line:
         print(f"  {line}")
