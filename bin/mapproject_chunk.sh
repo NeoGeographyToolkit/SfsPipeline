@@ -167,9 +167,11 @@ for raw_entry in $(sed -n "$((beg + 1)),${end}p" "$imageList" | awk '{print $1}'
     continue
   fi
 
-  if [ -s "$map" ]; then
-    stereo_gui --create-image-pyramids-only "$map" >> "$out" 2>&1 || true
-  fi
+  # Pyramids are off. Each .ovr is about 7x the size of its map (hundreds of GB per
+  # map set) and the batch tools do not need them. Build them per case for viewing.
+  # if [ -s "$map" ]; then
+  #   stereo_gui --create-image-pyramids-only "$map" >> "$out" 2>&1 || true
+  # fi
 
 done
 
@@ -207,7 +209,8 @@ if [ -s "$mosaic" ]; then
 fi
 
 dem_mosaic --threads ${NCPUS:-$(nproc --all)} --max --dem-list "$mapList" -o "$mosaic" >> "$out" 2>&1
-stereo_gui --create-image-pyramids-only "$mosaic" >> "$out" 2>&1
+# Pyramids are off (large .ovr files, not needed by the batch tools). Build per case.
+# stereo_gui --create-image-pyramids-only "$mosaic" >> "$out" 2>&1
 
 
 
