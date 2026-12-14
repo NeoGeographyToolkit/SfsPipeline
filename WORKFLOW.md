@@ -807,8 +807,9 @@ shift.
 The SfS DEM can carry a residual shift against LOLA. Measure it, and if it is real,
 re-register the cameras and redo SfS. This GCP re-registration (a bundle adjustment for a
 uniform shift, a jitter solve for a spatially structured one, see below) is the
-committed final refine. `jitter_solve.sh` (no GCP) is only for removing intrinsic jitter
-when there is no re-registration target. (Bundle adjustment with GCP is usually simpler
+committed final refine. `jitter_gcp.sh` with the GCP file set to `none` removes intrinsic
+jitter when there is no re-registration target. A few images may remain misregistered
+after a jitter solve whatever the settings (see the notes in `jitter_gcp.sh`). (Bundle adjustment with GCP is usually simpler
 and sufficient, and jitter-solving is an advanced feature.)
 
 Measure the shift two ways. Per image, [render an SfS-simulated view](https://stereopipeline.readthedocs.io/en/latest/sfs_usage.html#sfs-sim), `image_align`

@@ -2,7 +2,10 @@
 
 # Run jitter_solve with a GCP file (from dem2gcp.sh), a reference DEM
 # (--heights-from-dem + --mapproj-dem), anchor points, and reused clean match
-# files. The per-line-pose analogue of bundle_adjust_dem_gcp.sh: it applies the
+# files. This is the one jitter solver of the pipeline. Pass "none" as the GCP
+# file to solve for jitter alone, with no re-registration target.
+#
+# The per-line-pose analogue of bundle_adjust_dem_gcp.sh: it applies the
 # SAME SfS->LOLA GCP pull as the bundle run, but with per-line flexibility. Use
 # it as the parallel experiment to bundle_adjust_dem_gcp.sh - run both from the
 # same start, judge on the GROUND (run-mapproj_match_offset_stats.txt, dh/dv vs
@@ -22,13 +25,13 @@
 #   cameraList   list of .json cameras, 1-to-1 with imageList
 #   dem          reference (LOLA) DEM, used for heights-from-dem AND mapproj-dem
 #                (and as the anchor DEM unless ANCHOR_DEM is set)
-#   gcpFile      GCP file from dem2gcp.sh (passed positionally)
+#   gcpFile      GCP file from dem2gcp.sh (passed positionally), or "none"
 #   matchPrefix  prefix of clean match files to reuse (e.g. ba/run)
 #   outDir       output dir (holds outDir/run-*)
 #   currDir      working dir (cd here first)
 #
 # Env vars (defaults in parens) - the gentle-align settings:
-#   NUM_LINES_POS      (15000)  --num-lines-per-position (coarse = stiff)
+#   NUM_LINES_POS      (4000)   --num-lines-per-position (coarse = stiff)
 #   NUM_LINES_ORIENT   (2000)   --num-lines-per-orientation (NEVER below 1000,
 #                               the smearing trap; finer knots track the shift
 #                               better, kept stable by the many anchor points)
@@ -57,14 +60,28 @@
 #   ROBUST_THRESHOLD   (2)      --robust-threshold (reprojection; NOT GCP)
 #   GCP_ROBUST_THRESHOLD (-1=off) --gcp-robust-threshold (GCP position residual, sigma
 #                               units; set ~20 for a 5-10 m shift to down-weight only outliers)
-#   ORIENTATION_UNC    (0=off)  --orientation-uncertainty (per-pose guard; usually leave off)
+#   ORIENTATION_UNC    (20)     --orientation-uncertainty (per-pose guard, meters;
+#                               loose, only keeps a camera from flying off)
 #   Balance caps (ASP build 2026/10+, always passed):
-#   MAX_NUM_TRI          (300000)  --max-num-tri-points (the master knob)
-#   MAX_GCP_TO_TRI_RATIO (2.0)     --max-gcp-to-tri-points-ratio
-#   MAX_ANCHOR_TO_TRI_RATIO (4.0)  --max-anchor-points-to-tri-points-ratio
+#   MAX_NUM_TRI          (1200000) --max-num-tri-points (the master knob)
+#   MAX_GCP_TO_TRI_RATIO (0.5)     --max-gcp-to-tri-points-ratio (a safety cap, relative
+#                                  to the tie points kept, so a dense GCP file cannot outvote
+#                                  the ties; one 1000-image site had 0.24 and never hit it)
+#   MAX_ANCHOR_TO_TRI_RATIO (1.0)  --max-anchor-points-to-tri-points-ratio
 #   The GCP and anchor caps are set relative to MAX_NUM_TRI via the ratios.
-#   About 300000 suits a site up to ~15 by 15 km with a few hundred to ~1000 NAC
-#   images. Increase it for larger sites or long tracks with many frames.
+#   About 1200000 suits a site up to ~20 by 15 km with ~1000 NAC images. It is a
+#   cap: the solve takes what the tie data offers, so a high value is cheap.
+#
+# A few images (typically low sun, or with one-sided overlap) may remain
+# misregistered against the rest whatever the settings, as they have few tie
+# points or biased matches. Find them with a per-image consistency check after
+# the solve, then remove them or densify their matches. Reducing them needs study:
+# on one site they were a single high-sun orbit group with plenty of matches,
+# which suggests a bias in their matches against low-sun images (unverified).
+#
+# On one ~1000-image polar site (2026-12) a tighter guard and stiffer position
+# knots scored better: ORIENTATION_UNC=3 and NUM_LINES_POS=15000, with GCP sigma
+# 5. More freedom did not help there. This was observed, not proven in general.
 
 set -u
 
@@ -82,7 +99,7 @@ outDir=$1;      shift
 currDir=$1;     shift
 cd $currDir
 
-numLinesPos=${NUM_LINES_POS:-15000}
+numLinesPos=${NUM_LINES_POS:-4000}
 numLinesOrient=${NUM_LINES_ORIENT:-2000}
 camPosUnc=${CAM_POS_UNC:-20,20}
 demUnc=${DEM_UNC:-20}
@@ -100,24 +117,24 @@ robustThresh=${ROBUST_THRESHOLD:-2}
 # (about 20 for a 5-10 m SfS->LOLA shift) so real control keeps full pull and only true
 # outliers soften.
 gcpRobustThresh=${GCP_ROBUST_THRESHOLD:--1}
-# Per-pose metric orientation guard (1 sigma, meters). 0 = off. Pins every orientation
-# knot (incl yaw) regardless of anchor coverage. Usually leave OFF: dense anchors (below)
-# constrain the knots, and the guard is an avoidable detour that can add a washboard.
-orientUnc=${ORIENTATION_UNC:-0}
+# Per-pose metric orientation guard (1 sigma, meters). 0 = off. Holds every orientation
+# knot (incl yaw) regardless of anchor coverage. The default is loose, so the cameras
+# still move. Tighten it (e.g. 3) if a few images bend or swing at their ends.
+orientUnc=${ORIENTATION_UNC:-20}
 
 # Balance caps (ASP build 2026/10+, always passed). MAX_NUM_TRI is the master knob; the
 # GCP and anchor caps are set relative to it via the ratios. SCALE BOTH tri and anchor
 # counts with the site: too few and specific orientation knots fall in the solver null
 # space and blow up (large yaw swings throwing the ground point tens of km) - the solution
-# is good but poorly constrained, not wrong. A ~15 by 15 km / ~1000-image polar site runs
-# well at the default 300000 tri x anchor-ratio 4 (about 1.2M anchors). Fewer tri or a
-# smaller anchor ratio leaves knots starved. Raise MAX_NUM_TRI and the anchor ratio for larger sites or long tracks.
+# is good but poorly constrained, not wrong. A ~20 by 15 km / ~1000-image polar site runs
+# well at 1200000 tri x anchor-ratio 1 (about 1.2M anchors). Fewer tri or a smaller
+# anchor ratio leaves knots starved. Raise MAX_NUM_TRI for larger sites or long tracks.
 # The Ceres problem size (memory) is the control-point TOTAL = MAX_NUM_TRI x (1 + gcp-ratio +
 # anchor-ratio); for a very large site keep that under the solver limit. MAX_PAIRWISE can stay
 # generous (5000) since these caps, not the match count, bound what enters the solve.
-maxNumTri=${MAX_NUM_TRI:-300000}
-maxGcpToTriRatio=${MAX_GCP_TO_TRI_RATIO:-2.0}
-maxAnchorToTriRatio=${MAX_ANCHOR_TO_TRI_RATIO:-4.0}
+maxNumTri=${MAX_NUM_TRI:-1200000}
+maxGcpToTriRatio=${MAX_GCP_TO_TRI_RATIO:-0.5}
+maxAnchorToTriRatio=${MAX_ANCHOR_TO_TRI_RATIO:-1.0}
 
 # Threads: default to the PBS-allocated core count ($NCPUS); the ASP/VW default
 # (~8 via .vwrc) badly under-uses a full node. Fall back to all physical cores
@@ -146,13 +163,21 @@ echo numAnchor=$numAnchor anchorExtra=$anchorExtra maxPairwise=$maxPairwise     
 echo maxNumTri=$maxNumTri maxGcpToTriRatio=$maxGcpToTriRatio maxAnchorToTriRatio=$maxAnchorToTriRatio >> $out
 echo "numThreads=$numThreads"  >> $out
 
+# With no GCP file, drop it and the GCP-only options from the command
+gcpOpts="$gcpFile --max-gcp-reproj-err $maxGcpErr"
+gcpOpts="$gcpOpts --max-gcp-to-tri-points-ratio $maxGcpToTriRatio"
+gcpOpts="$gcpOpts --gcp-robust-threshold $gcpRobustThresh"
+if [ "$gcpFile" = "none" ]; then
+    gcpOpts=""
+fi
+
 /usr/bin/time -f                                                 \
     "Elapsed=%E memory=%M (kb)"                                  \
     jitter_solve                                                 \
     --threads $numThreads                                        \
     --image-list $imageList                                      \
     --camera-list $cameraList                                    \
-    $gcpFile                                                     \
+    $gcpOpts                                                     \
     --clean-match-files-prefix $matchPrefix                      \
     --num-lines-per-position $numLinesPos                        \
     --num-lines-per-orientation $numLinesOrient                  \
@@ -165,12 +190,9 @@ echo "numThreads=$numThreads"  >> $out
     --num-anchor-points $numAnchor                               \
     --num-anchor-points-extra-lines $anchorExtra                 \
     --mapproj-dem $dem                                           \
-    --max-gcp-reproj-err $maxGcpErr                              \
     --max-num-tri-points $maxNumTri                              \
-    --max-gcp-to-tri-points-ratio $maxGcpToTriRatio              \
     --max-anchor-points-to-tri-points-ratio $maxAnchorToTriRatio \
     --robust-threshold $robustThresh                             \
-    --gcp-robust-threshold $gcpRobustThresh                      \
     --orientation-uncertainty $orientUnc                         \
     --min-triangulation-angle 1e-10                              \
     --forced-triangulation-distance 100000                       \

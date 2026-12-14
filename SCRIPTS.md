@@ -61,8 +61,7 @@ the conda environment.
 - `sfs_blend.sh`: blend the SfS DEM toward the reference where there is little illumination.
 - `blend_img_mosaic.sh`, `avg_mosaic.sh`: weighted-mean image mosaics with shadow suppression.
 - `sfs_sim_align.sh` / `batch_sfs_sim.sh`: post-SfS per-image registration by rendering an SfS-simulated view, image_align, and gcp_gen.
-- `jitter_gcp.sh`: GCP-driven per-line refine that re-registers the SfS terrain to LOLA (the committed final refine).
-- `jitter_solve.sh`: per-line refine with no GCP, for removing intrinsic jitter when there is no re-registration target.
+- `jitter_gcp.sh`: the jitter solver. A GCP-driven per-line refine that re-registers the SfS terrain to LOLA (the committed final refine). With the GCP file set to `none` it removes intrinsic jitter when there is no re-registration target.
 
 ### Batch and QA utilities
 
