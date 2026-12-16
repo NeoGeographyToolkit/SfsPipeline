@@ -138,11 +138,11 @@ def ground_azimuth_numpy(glat, glon, slat, slon):
 
     # Determine quadrants
     quad = np.zeros_like(glat, dtype=int)
-    quad = np.where((slat > glat) & (cslon > cglon), 1, quad)
+    quad = np.where((slat > glat) & (cslon >= cglon), 1, quad)
     quad = np.where((slat > glat) & (cslon < cglon), 2, quad)
-    quad = np.where((slat < glat) & (cslon > cglon), 4, quad)
+    quad = np.where((slat < glat) & (cslon >= cglon), 4, quad)
     quad = np.where((slat < glat) & (cslon < cglon), 3, quad)
-    quad = np.where((slat == glat) & (cslon > cglon), 1, quad)
+    quad = np.where((slat == glat) & (cslon >= cglon), 1, quad)
     quad = np.where((slat == glat) & (cslon < cglon), 2, quad)
     quad_1_or_4 = (quad == 1) | (quad == 4)
     quad_2_or_3 = (quad == 2) | (quad == 3)
