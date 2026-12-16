@@ -29,7 +29,7 @@ def ground_azimuth_scalar(glat: float, glon: float, slat: float, slon: float)-> 
     diff = abs(cslon - cglon)
     if (cslon > cglon) and (diff > 180.0):
         cslon = cslon - 360.0
-    if (cglon > cslon) and (diff > 180.0):
+    elif (cglon > cslon) and (diff > 180.0):
         cglon = cglon - 360.0
         
     # Compute the central angle.
@@ -115,8 +115,9 @@ def ground_azimuth_numpy(glat, glon, slat, slon):
     cslon = slon.copy()
     cglon = glon.copy()
     diff = np.abs(cslon - cglon) # TODO double check this logic
-    cslon = np.where((cslon > cglon) & (diff > 180.0), cslon - 360.0, cslon)
-    cglon = np.where((cglon > cslon) & (diff > 180.0), cglon - 360.0, cglon)
+    # compare the input longitudes, so that at most one of the two is shifted
+    cslon = np.where((slon > glon) & (diff > 180.0), slon - 360.0, slon)
+    cglon = np.where((glon > slon) & (diff > 180.0), glon - 360.0, glon)
 
     # Compute the central angle
     cos_a = np.cos(a)
