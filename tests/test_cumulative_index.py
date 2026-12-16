@@ -1,0 +1,171 @@
+"""Tests of make-index, check-index, and sfs-cover on a tiny made-up index,
+fetched from a local web server. Run in the SfsPipeline environment, from the
+top folder of the repository, with:
+
+    python -m unittest discover tests
+"""
+import contextlib
+import hashlib
+import http.server
+import io
+import os
+import subprocess
+import tempfile
+import threading
+import unittest
+from functools import partial
+from pathlib import Path
+
+from sfs.cumulative_index_archive import EDR_FOLDER, check, fetch_index
+from sfs.utils import get_embedded_provenance
+
+REPO = Path(__file__).resolve().parent.parent
+
+# the columns that prep-index reads, with a value for each. It finds NAC images by the fifth column
+COLUMNS = {
+    "VOLUME_ID": '"LROLRC_0001"', "FILE_SPECIFICATION_NAME": None, "INSTRUMENT_HOST_ID": '"LRO"', "INSTRUMENT_ID": '"LROC"',
+    "ORIGINAL_PRODUCT_ID": '"nacl0001"', "PRODUCT_ID": None, "TARGET_NAME": '" MOON"', "ORBIT_NUMBER": "72", "SLEW_ANGLE": None,
+    "START_TIME": '" 2009-07-06 04:25:26.254"', "SCALED_PIXEL_WIDTH": "1.0", "SCALED_PIXEL_HEIGHT": "1.0", "RESOLUTION": "1.5",
+    "EMISSION_ANGLE": "1.7", "INCIDENCE_ANGLE": None, "PHASE_ANGLE": "90.5", "NORTH_AZIMUTH": "10.5", "SUB_SOLAR_AZIMUTH": "20.5",
+    "SUB_SOLAR_LATITUDE": "-1.5", "SUB_SOLAR_LONGITUDE": "90.5", "SUB_SPACECRAFT_LATITUDE": "-89.0", "SUB_SPACECRAFT_LONGITUDE": "45.5",
+    "SOLAR_DISTANCE": "152181683.9", "SOLAR_LONGITUDE": "157.2", "CENTER_LATITUDE": "-89.5", "CENTER_LONGITUDE": "45.5",
+    "UPPER_RIGHT_LATITUDE": "-89.1", "UPPER_RIGHT_LONGITUDE": "50.5", "LOWER_RIGHT_LATITUDE": "-89.9", "LOWER_RIGHT_LONGITUDE": "50.5",
+    "LOWER_LEFT_LATITUDE": "-89.9", "LOWER_LEFT_LONGITUDE": "40.5", "UPPER_LEFT_LATITUDE": "-89.1", "UPPER_LEFT_LONGITUDE": "40.5",
+    "TARGET_CENTER_DISTANCE": "1780.4",
+}
+# product ID, slew angle, and incidence angle. No image has an incidence between 87 and 89
+IMAGES = [("M3RE", "0.1", "90.5"), ("M1LE", "-20.1", "85.5"), ("M2LE", "15.1", "86.5")]
+# south polar stereographic, in meters, around latitude -89.5 and longitude 45.5
+POLYGON = "POLYGON((10000 10000, 11000 10000, 11000 11000, 10000 11000, 10000 10000))"
+
+
+def make_table(volume: str) -> bytes:
+    records = []
+    for pid, slew, incidence in IMAGES:
+        values = {
+            "VOLUME_ID": f'"{volume}"', "FILE_SPECIFICATION_NAME": f'" LRO-L-LROC-2-EDR-V1.0/{volume}/DATA/{pid}.IMG"',
+            "PRODUCT_ID": f'" {pid}"', "SLEW_ANGLE": slew, "INCIDENCE_ANGLE": incidence,
+        }
+        records.append(",".join((COLUMNS | values).values()).ljust(700) + "\r\n")
+    return "".join(records).encode()
+
+
+def add_volume(archive: Path, volume: str):
+    """Add a volume with its index to the archive folder, and to the folder's listing"""
+    folder = archive / EDR_FOLDER / volume / "INDEX"
+    folder.mkdir(parents=True)
+    table = make_table(volume)
+    columns = "".join(f"  OBJECT = COLUMN\n    NAME = {_}\n  END_OBJECT = COLUMN\n" for _ in COLUMNS)
+    (folder / "CUMINDEX.TAB").write_bytes(table)
+    (folder / "CUMINDEX.LBL").write_text(
+        f'PDS_VERSION_ID = PDS3\nRECORD_BYTES = {len(table) // len(IMAGES)}\nFILE_RECORDS = {len(IMAGES)}\n'
+        f'MD5_CHECKSUM = "{hashlib.md5(table).hexdigest()}"\nOBJECT = INDEX_TABLE\n{columns}END_OBJECT = INDEX_TABLE\nEND\n'
+    )
+    # http.server ignores the query of the listing's address and answers with index.html
+    folders = "".join(f"<CommonPrefixes><Prefix>{EDR_FOLDER}{_.name}/</Prefix></CommonPrefixes>" for _ in (archive / EDR_FOLDER).iterdir())
+    (archive / "index.html").write_text(f'<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">{folders}</ListBucketResult>')
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    """Serve a folder. With ranges, answer Range requests for tables, and cut each other answer for a table after 1000 bytes"""
+    ranges = False
+    requested = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if not (self.ranges and self.path.endswith(".TAB")):
+            return super().do_GET()
+        table = Path(self.translate_path(self.path)).read_bytes()
+        start = int(self.headers.get("Range", "bytes=0-").removeprefix("bytes=").removesuffix("-"))
+        self.requested.append(start)
+        self.send_response(206 if start else 200)
+        self.send_header("Content-Length", str(len(table) - start))
+        self.end_headers()
+        self.wfile.write(table[start:] if start else table[:1000])
+
+
+class TestCumulativeIndex(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.archive = Path(tmp.name) / "archive"
+        self.lbl = Path(tmp.name) / "site" / "CUMINDEX.LBL"
+        self.tab = self.lbl.with_suffix(".TAB")
+        self.lbl.parent.mkdir()
+        add_volume(self.archive, "LROLRC_0001A")
+        add_volume(self.archive, "LROLRC_0001B")
+        self.served = self.archive / EDR_FOLDER / "LROLRC_0001B" / "INDEX" / "CUMINDEX.TAB"
+        self.part = self.tab.with_name("CUMINDEX.TAB.LROLRC_0001B.part")
+        self.handler = type("TestHandler", (Handler,), {"requested": []})
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), partial(self.handler, directory=str(self.archive)))
+        self.url = f"http://127.0.0.1:{server.server_port}"
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+    def call(self, function, *args) -> str:
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            function(*args)
+        return out.getvalue()
+
+    def run_tool(self, module: str, *args) -> str:
+        env = os.environ | {"PYTHONPATH": str(REPO), "MPLBACKEND": "Agg"}
+        res = subprocess.run(["python", "-m", module, *args], cwd=self.lbl.parent, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(res.returncode, 0, res.stdout)
+        return res.stdout
+
+    def test_fetch_takes_the_newest_volume_once(self):
+        self.call(fetch_index, self.lbl, self.url)
+        self.assertEqual(self.tab.read_bytes(), self.served.read_bytes())
+        self.assertEqual(sorted(_.name for _ in self.lbl.parent.iterdir()), ["CUMINDEX.LBL", "CUMINDEX.TAB"])
+        self.assertIn("nothing to fetch", self.call(fetch_index, self.lbl, self.url))
+
+    def test_fetch_resumes_after_an_interruption(self):
+        self.handler.ranges = True
+        self.call(fetch_index, self.lbl, self.url)
+        self.assertEqual(self.handler.requested, [0, 1000])
+        self.assertEqual(self.tab.read_bytes(), self.served.read_bytes())
+
+    def test_fetch_restarts_when_the_server_cannot_resume(self):
+        self.part.write_bytes(b"x" * 1000)
+        self.call(fetch_index, self.lbl, self.url)
+        self.assertEqual(self.tab.read_bytes(), self.served.read_bytes())
+
+    def test_fetch_rejects_a_wrong_checksum(self):
+        table = self.served.read_bytes()
+        self.served.write_bytes(table.replace(b"M3RE", b"M4RE"))
+        with self.assertRaisesRegex(RuntimeError, "does not match"):
+            self.call(fetch_index, self.lbl, self.url)
+        self.assertEqual(list(self.lbl.parent.iterdir()), [])
+
+    def test_build_check_and_cover(self):
+        out = self.lbl.parent / "out"
+        self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)
+        names = ["lroc_cumulative.parquet", "lroc_cumulative_north_polar.parquet", "lroc_cumulative_south_polar.parquet"]
+        self.assertEqual(sorted(_.name for _ in out.iterdir()), names)
+        south = str(out / names[2])
+        self.assertIn('"volume":"LROLRC_0001B"', get_embedded_provenance(south))
+
+        self.assertTrue(self.call(check, south, self.url).startswith("current"))
+        add_volume(self.archive, "LROLRC_0002A")
+        self.assertRegex(self.call(check, south, self.url), "^stale: .*LROLRC_0001B.*LROLRC_0002A")
+
+        # without -g, and with images in the incidence bins 85 and 90 but none in between
+        cover = ["-d", south, "-p", POLYGON, "-t", "test", "--output-products", "lists/products.txt", "--output-urls", "lists/urls.txt"]
+        self.assertNotIn("drops", self.run_tool("sfs.new_sfs_cover", *cover))
+        self.assertEqual((self.lbl.parent / "lists/products.txt").read_text(), "M1LE\nM2LE\nM3RE\n")
+        first_url = (self.lbl.parent / "lists/urls.txt").read_text().splitlines()[0]
+        self.assertEqual(first_url, "https://pds.lroc.im-ldi.com/data/LRO-L-LROC-2-EDR-V1.0/LROLRC_0001B/DATA/M1LE.IMG")
+
+        # the slew filter applies to both sides
+        stdout = self.run_tool("sfs.new_sfs_cover", *cover, "--max-slew", "10", "--max-incidence", "86", "-g", "cover.gpkg")
+        self.assertIn("--max-slew 10.0 drops 2 of the 3 images", stdout)
+        self.assertIn("--max-incidence 86.0 drops 2 of the 3 images", stdout)
+        self.assertIn("together drop 3", stdout)
+        self.assertEqual((self.lbl.parent / "lists/products.txt").read_text(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
