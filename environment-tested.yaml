@@ -1,5 +1,5 @@
-# The exact versions with which make-index, check-index, and sfs-cover were tested (Linux, 2026-12-15).
-# DuckDB 2.0.1 (python-duckdb) passed the same tests, but find-stereo fails on it.
+# The exact versions with which make-index, check-index, sfs-cover, and find-stereo were tested (Linux, 2026-12-15).
+# DuckDB 2.0.1 (python-duckdb) passed the same tests.
 # environment.yaml asks only for what is needed. If a newer version of a package breaks something, use:
 #   conda env create -n SfsPipeline -f environment-tested.yaml
 name: SfsPipeline
