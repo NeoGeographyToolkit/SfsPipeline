@@ -24,7 +24,7 @@ keywords = ["SfS", "Tools"]
 dependencies = [
     "sh",
     "rasterio",
-    "duckdb",
+    "duckdb>=1.5.6",
     "fiona",
     "pyproj",
     "geopandas",

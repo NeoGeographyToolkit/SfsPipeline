@@ -1,32 +1,50 @@
 from pathlib import Path
+from xml.sax.saxutils import escape
+import json
 import os
 import sys
+import tempfile
 import fire
+import pvl
 import sh
 
 # Get the directory of the current file
 current_dir = os.path.dirname(os.path.abspath(__file__))
 
-def run(lbl_path: str = "CUMINDEX.LBL"):
+def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None):
+  """Build the geoparquet files of the LROC cumulative index.
+
+  Parameters:
+      lbl_path: the index's label, with its .TAB file beside it.
+      out_dir: folder for the Parquet files (default: the label's folder).
+  """
   lbl = Path(lbl_path).expanduser()
   tab = lbl.with_suffix(".TAB")
+  out = lbl.parent if out_dir is None else Path(str(out_dir)).expanduser()
   print("Gathering Provenance...")
   # gather provenance info
   provenance = sh.Command("provenance")(str(tab)).rstrip() if tab.is_file() else sh.Command("provenance")().rstrip()
   # print out info
   print(f"Provenance: {provenance}")
-  # preprocess the index file into a flatgeobuf file we make in duckdb (which can't write geoparquet well yet)
-  print("preprocessing the cumulative index to the flatgeobuf file in /tmp")
-  sh.time("prep-index", str(lbl), _out=sys.stdout, _err=sys.stderr)
-  # convert the FlatGeoBuf file created from duckdb to parquet so we can remove it and save space
-  print("creating the parquet files...")
-  sh.time("ogr2ogr", "-progress", "-f", "parquet", "/tmp/lroc_cumulative.parquet", "/tmp/lroc_cumulative_index_all.fgb", "-lco", "ROW_GROUP_SIZE=131072", "-lco", "COMPRESSION=ZSTD", "-lco", "SORT_BY_BBOX=YES", "-mo", f"PROVENANCE={provenance}", _out=sys.stdout, _err=sys.stderr)
-  print("created global parquet file at /tmp/lroc_cumulative.parquet")
-  sh.time("ogr2ogr", "-f", "parquet", "/tmp/lroc_cumulative_north_polar.parquet", f"{current_dir}/lroc_cumulative_north_polar.xml", "-lco", "ROW_GROUP_SIZE=8192", "-lco", "COMPRESSION=ZSTD", "-lco", "SORT_BY_BBOX=YES", "-mo", f"PROVENANCE={provenance}", _out=sys.stdout, _err=sys.stderr)
-  print("created north polar parquet file at /tmp/lroc_cumulative_north_polar.parquet")
-  sh.time("ogr2ogr",  "-f", "parquet", "/tmp/lroc_cumulative_south_polar.parquet", f"{current_dir}/lroc_cumulative_south_polar.xml", "-lco", "ROW_GROUP_SIZE=8192", "-lco", "COMPRESSION=ZSTD", "-lco", "SORT_BY_BBOX=YES", "-mo", f"PROVENANCE={provenance}", _out=sys.stdout, _err=sys.stderr)
-  print("created south polar parquet file at /tmp/lroc_cumulative_south_polar.parquet")
-  print("Done! Parquet Files are located in /tmp/ for your use.")
+  if tab.is_file() and json.loads(provenance)["md5sum"] != pvl.load(lbl)["MD5_CHECKSUM"]:
+    sys.exit(f"Error: {tab} does not match the MD5_CHECKSUM in {lbl}. Download both files again.")
+  out.mkdir(parents=True, exist_ok=True)
+  # build in a temporary folder, so that an interrupted build leaves no partial files, then move the results
+  with tempfile.TemporaryDirectory(prefix=".make-index-", dir=out) as work:
+    index = f"{work}/lroc_cumulative.parquet"
+    # preprocess the index file into a flatgeobuf file we make in duckdb (which can't write geoparquet well yet)
+    print(f"preprocessing the cumulative index to the flatgeobuf file in {work}")
+    sh.time("prep-index", str(lbl), "--out_dir", work, _out=sys.stdout, _err=sys.stderr)
+    # convert the FlatGeoBuf file created from duckdb to parquet so we can remove it and save space
+    print("creating the parquet files...")
+    sh.time("ogr2ogr", "-progress", "-f", "parquet", index, f"{work}/lroc_cumulative_index_all.fgb", "-lco", "ROW_GROUP_SIZE=131072", "-lco", "COMPRESSION=ZSTD", "-lco", "SORT_BY_BBOX=YES", "-mo", f"PROVENANCE={provenance}", _out=sys.stdout, _err=sys.stderr)
+    for pole in ("north", "south"):
+      vrt = Path(f"{current_dir}/lroc_cumulative_{pole}_polar.xml").read_text().format(parquet=escape(index))
+      sh.time("ogr2ogr", "-f", "parquet", f"{work}/lroc_cumulative_{pole}_polar.parquet", vrt, "-lco", "ROW_GROUP_SIZE=8192", "-lco", "COMPRESSION=ZSTD", "-lco", "SORT_BY_BBOX=YES", "-mo", f"PROVENANCE={provenance}", _out=sys.stdout, _err=sys.stderr)
+    for parquet in sorted(Path(work).glob("*.parquet")):
+      os.replace(parquet, out / parquet.name)
+      print(f"created {out / parquet.name}")
+  print("Done!")
 
 def main():
   fire.Fire(run)

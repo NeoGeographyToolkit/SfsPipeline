@@ -7,7 +7,7 @@ dependencies:
   - ipykernel
   - duckdb
   - duckdb-cli
-  - python-duckdb 
+  - python-duckdb>=1.5.6
   - fire
   - gdal
   - geopandas
