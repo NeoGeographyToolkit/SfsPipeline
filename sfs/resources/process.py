@@ -7,27 +7,32 @@ import tempfile
 import fire
 import pvl
 import sh
+from sfs.cumulative_index_archive import ARCHIVE, fetch_index
 
 # Get the directory of the current file
 current_dir = os.path.dirname(os.path.abspath(__file__))
 
-def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None):
+def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool = False, archive: str = ARCHIVE):
   """Build the geoparquet files of the LROC cumulative index.
 
   Parameters:
       lbl_path: the index's label, with its .TAB file beside it.
       out_dir: folder for the Parquet files (default: the label's folder).
+      fetch: download the label and the table from the archive if they are missing.
+      archive: address of the PDS archive.
   """
   lbl = Path(lbl_path).expanduser()
   tab = lbl.with_suffix(".TAB")
   out = lbl.parent if out_dir is None else Path(str(out_dir)).expanduser()
+  if fetch:
+    fetch_index(lbl, archive)
   print("Gathering Provenance...")
   # gather provenance info
   provenance = sh.Command("provenance")(str(tab)).rstrip() if tab.is_file() else sh.Command("provenance")().rstrip()
   # print out info
   print(f"Provenance: {provenance}")
   if tab.is_file() and json.loads(provenance)["md5sum"] != pvl.load(lbl)["MD5_CHECKSUM"]:
-    sys.exit(f"Error: {tab} does not match the MD5_CHECKSUM in {lbl}. Download both files again.")
+    sys.exit(f"Error: {tab} does not match the MD5_CHECKSUM in {lbl}. Delete both files and fetch them again.")
   out.mkdir(parents=True, exist_ok=True)
   # build in a temporary folder, so that an interrupted build leaves no partial files, then move the results
   with tempfile.TemporaryDirectory(prefix=".make-index-", dir=out) as work:
