@@ -104,11 +104,49 @@ Confirm 100% valid and a half-integer origin with `gdalinfo -stats`.
 Query candidate NAC observations for the ROI, download the EDRs, and calibrate
 each to a `.cal.echo.cub` plus a CSM `.json` camera.
 
-Discovery finds the NAC observations covering the ROI and their ids and URLs.
-`query_lro.sh` queries the PDS Orbital Data Explorer by DEM extent (`--dem`,
-optional `--margin-km`) or `--lat-lon` box, optionally filtering by incidence, and
-writes the `.IMG` URLs (`--output-urls`, for download) and the product ids
-(`--output-products`, for ingest):
+Discovery finds the NAC observations covering the ROI and their ids and URLs. Use
+one of two routes. Each writes the `.IMG` URLs (`--output-urls`, for download) and
+the product ids (`--output-products`, for ingest).
+
+**Polar sites: the cumulative index (recommended there).** `sfs-cover` intersects
+the ROI with the footprints of LROC's cumulative index in polar stereographic
+coordinates, on this machine, so it has no trouble near the poles, where the ODE box
+search misses many images. Build the index once, in a folder that all sites can
+share, with the `SfsPipeline` environment active:
+
+```bash
+make-index lroc_index/CUMINDEX.LBL --fetch
+```
+
+This downloads the newest index (3.9 GB) from the PDS, resuming an interrupted
+download when it is run again, and writes three Parquet files beside it (or to
+`--out_dir`): global, north polar, and south polar. On a workstation, the build takes
+about 1.5 minutes, 3 GB of memory, and 8 GB of temporary disk space. Then select the
+images that touch the ROI, here the extent of the reference DEM in section 1:
+
+```bash
+sfs-cover -d lroc_index/lroc_cumulative_south_polar.parquet -t my_site \
+  -p "POLYGON((71240.5 162789.5, 90731.5 162789.5, 90731.5 178256.5, 71240.5 178256.5, 71240.5 162789.5))" \
+  --output-urls lists/urls.txt --output-products lists/products.txt
+```
+
+Give the polygon in the projection of the Parquet file, IAU_2015:30135 for the south
+polar one. For the north polar one, add `--polygon_crs IAU_2015:30130`. No image is
+filtered out by default. `--max-incidence`, `--max-emission`, `--max-resolution`,
+`--max-slew`, and `--min-area-fraction` each drop images, and print how many.
+
+LROC keeps adding images, each time with a new index. `check-index` downloads only
+the newest index's label (32 KB), and says whether a Parquet file is `current` or
+`stale`. If it is stale, delete `CUMINDEX.LBL` and `CUMINDEX.TAB` and run the
+`make-index` command above again, with `--fetch`:
+
+```bash
+check-index lroc_index/lroc_cumulative_south_polar.parquet
+```
+
+**Other sites: ODE.** `query_lro.sh` queries the PDS Orbital Data Explorer by DEM
+extent (`--dem`, optional `--margin-km`) or `--lat-lon` box, optionally filtering by
+incidence:
 
 ```bash
 query_lro.sh --dem ref/lola_1mpp.tif --margin-km 1.0 \
