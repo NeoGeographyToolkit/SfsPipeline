@@ -135,13 +135,13 @@ polar one. For the north polar one, add `--polygon_crs IAU_2015:30130`. No image
 filtered out by default. `--max-incidence`, `--max-emission`, `--max-resolution`,
 `--max-slew`, and `--min-area-fraction` each drop images, and print how many.
 
-LROC keeps adding images, each time with a new index. `check-index` downloads only
+LROC keeps adding images, each time with a new index. `check-parquet` downloads only
 the newest index's label (32 KB), and says whether a Parquet file is `current` or
 `stale`. If it is stale, delete `CUMINDEX.LBL` and `CUMINDEX.TAB` and run the
 `make-index` command above again, with `--fetch`:
 
 ```bash
-check-index lroc_index/lroc_cumulative_south_polar.parquet
+check-parquet lroc_index/lroc_cumulative_south_polar.parquet
 ```
 
 **Other sites: ODE.** `query_lro.sh` queries the PDS Orbital Data Explorer by DEM

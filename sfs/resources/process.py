@@ -7,7 +7,7 @@ import tempfile
 import fire
 import pvl
 import sh
-from sfs.cumulative_index_archive import ARCHIVE, fetch_index
+from sfs.cumulative_index_archive import ARCHIVE, fetch_cumindex
 
 # Get the directory of the current file
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -25,7 +25,7 @@ def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool 
   tab = lbl.with_suffix(".TAB")
   out = lbl.parent if out_dir is None else Path(str(out_dir)).expanduser()
   if fetch:
-    fetch_index(lbl, archive)
+    fetch_cumindex(lbl, archive)
   print("Gathering Provenance...")
   # gather provenance info
   provenance = sh.Command("provenance")(str(tab)).rstrip() if tab.is_file() else sh.Command("provenance")().rstrip()

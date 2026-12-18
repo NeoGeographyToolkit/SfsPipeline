@@ -64,7 +64,7 @@ def fetch_label(volume: str, archive: str = ARCHIVE) -> bytes:
         return src.read()
 
 
-def fetch_index(lbl_path: str | Path, archive: str = ARCHIVE):
+def fetch_cumindex(lbl_path: str | Path, archive: str = ARCHIVE):
     """Download the newest volume's cumulative index, unless both files are there.
 
     The table (3.9 GB) goes to a .part file, which a later call resumes. It

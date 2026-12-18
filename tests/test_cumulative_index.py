@@ -1,4 +1,4 @@
-"""Tests of make-index, check-index, and sfs-cover on a tiny made-up index,
+"""Tests of make-index, check-parquet, and sfs-cover on a tiny made-up index,
 fetched from a local web server. Run in the SfsPipeline environment, from the
 top folder of the repository, with:
 
@@ -16,7 +16,7 @@ import unittest
 from functools import partial
 from pathlib import Path
 
-from sfs.cumulative_index_archive import EDR_FOLDER, check, fetch_index
+from sfs.cumulative_index_archive import EDR_FOLDER, check, fetch_cumindex
 from sfs.utils import get_embedded_provenance
 
 REPO = Path(__file__).resolve().parent.parent
@@ -117,27 +117,27 @@ class TestCumulativeIndex(unittest.TestCase):
         return res.stdout
 
     def test_fetch_takes_the_newest_volume_once(self):
-        self.call(fetch_index, self.lbl, self.url)
+        self.call(fetch_cumindex, self.lbl, self.url)
         self.assertEqual(self.tab.read_bytes(), self.served.read_bytes())
         self.assertEqual(sorted(_.name for _ in self.lbl.parent.iterdir()), ["CUMINDEX.LBL", "CUMINDEX.TAB"])
-        self.assertIn("nothing to fetch", self.call(fetch_index, self.lbl, self.url))
+        self.assertIn("nothing to fetch", self.call(fetch_cumindex, self.lbl, self.url))
 
     def test_fetch_resumes_after_an_interruption(self):
         self.handler.ranges = True
-        self.call(fetch_index, self.lbl, self.url)
+        self.call(fetch_cumindex, self.lbl, self.url)
         self.assertEqual(self.handler.requested, [0, 1000])
         self.assertEqual(self.tab.read_bytes(), self.served.read_bytes())
 
     def test_fetch_restarts_when_the_server_cannot_resume(self):
         self.part.write_bytes(b"x" * 1000)
-        self.call(fetch_index, self.lbl, self.url)
+        self.call(fetch_cumindex, self.lbl, self.url)
         self.assertEqual(self.tab.read_bytes(), self.served.read_bytes())
 
     def test_fetch_rejects_a_wrong_checksum(self):
         table = self.served.read_bytes()
         self.served.write_bytes(table.replace(b"M3RE", b"M4RE"))
         with self.assertRaisesRegex(RuntimeError, "does not match"):
-            self.call(fetch_index, self.lbl, self.url)
+            self.call(fetch_cumindex, self.lbl, self.url)
         self.assertEqual(list(self.lbl.parent.iterdir()), [])
 
     def test_build_check_and_cover(self):
