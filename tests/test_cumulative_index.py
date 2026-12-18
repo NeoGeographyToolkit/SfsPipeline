@@ -9,9 +9,12 @@ import hashlib
 import http.server
 import io
 import os
+import signal
 import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from functools import partial
 from pathlib import Path
@@ -112,10 +115,10 @@ class TestCumulativeIndex(unittest.TestCase):
             function(*args)
         return out.getvalue()
 
-    def run_tool(self, module: str, *args) -> str:
+    def run_tool(self, module: str, *args, status: int = 0) -> str:
         env = os.environ | {"PYTHONPATH": str(REPO), "MPLBACKEND": "Agg"}
-        res = subprocess.run(["python", "-m", module, *args], cwd=self.lbl.parent, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        self.assertEqual(res.returncode, 0, res.stdout)
+        res = subprocess.run([sys.executable, "-m", module, *args], cwd=self.lbl.parent, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(res.returncode, status, res.stdout)
         return res.stdout
 
     def test_fetch_takes_the_newest_volume_once(self):
@@ -179,6 +182,55 @@ class TestCumulativeIndex(unittest.TestCase):
         self.assertEqual([_[0] for _ in rows], ["M1LE", "M2LE", "M3RE", "M4LE"])
         self.assertEqual(rows[3][1:], (None, None))
         self.assertTrue(all(isinstance(_, float) for row in rows[:3] for _ in row[1:]))
+
+    def test_a_leftover_build_folder_stops_the_build_until_clean(self):
+        out = self.lbl.parent / "out"
+        leftover = out / ".make-index-old"
+        leftover.mkdir(parents=True)
+        build = ["sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url]
+        stdout = self.run_tool(*build, status=1)
+        self.assertIn("still running, or be still wanted", stdout)
+        self.assertIn("--clean", stdout)
+        self.assertFalse(self.tab.exists())
+        self.run_tool(*build, "--clean")
+        self.assertFalse(leftover.exists())
+        self.assertTrue((out / "lroc_cumulative.parquet").exists())
+        leftover.mkdir()
+        self.assertIn("Leftover build folder", self.call(check, str(out / "lroc_cumulative.parquet"), self.url))
+
+    def test_a_stop_signal_ends_the_command_and_removes_the_build_folder(self):
+        # what make-index does around each command, with a command that runs until it is stopped
+        script = (
+            "import sys, tempfile\n"
+            "from sfs.resources import process\n"
+            "process._catch_stops()\n"
+            "with tempfile.TemporaryDirectory(prefix='.make-index-', dir=sys.argv[1]) as work:\n"
+            "    process._run('sh', '-c', 'sleep 60 & echo $! > \"$0\"/sleep.pid; wait', sys.argv[1])\n"
+        )
+        for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            with self.subTest(signal=signum.name):
+                folder = Path(tempfile.mkdtemp(dir=self.lbl.parent))
+                pid_file = folder / "sleep.pid"
+                proc = subprocess.Popen([sys.executable, "-c", script, str(folder)], env=os.environ | {"PYTHONPATH": str(REPO)})
+                self.addCleanup(proc.kill)
+                for _ in range(300):
+                    if pid_file.exists() and pid_file.read_text().strip():
+                        break
+                    time.sleep(0.1)
+                # the command's own child, which only a signal to its whole group ends
+                sleep = int(pid_file.read_text())
+                self.assertEqual(len(list(folder.glob(".make-index-*"))), 1)
+                proc.send_signal(signum)
+                self.assertEqual(proc.wait(timeout=30), 128 + signum)
+                self.assertEqual(list(folder.glob(".make-index-*")), [])
+                for _ in range(50):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(sleep, 0)
+                        time.sleep(0.1)
+                        continue
+                    break
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(sleep, 0)
 
 
 if __name__ == "__main__":

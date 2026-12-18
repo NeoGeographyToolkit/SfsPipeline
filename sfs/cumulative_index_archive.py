@@ -18,6 +18,13 @@ from .utils import get_embedded_provenance
 # the PDS cloud store, which lists its folders as an S3 bucket does
 ARCHIVE = "https://pds.mcp.nasa.gov/data/store/img"
 EDR_FOLDER = "lunar_reconnaissance_orbiter/pds4/lroc/lro-l-lroc-2-edr/"
+# make-index builds in a folder with this prefix, inside its output folder
+BUILD_FOLDER_PREFIX = ".make-index-"
+
+
+def leftover_build_folders(folder: str | Path) -> list[Path]:
+    """Return the build folders in folder, which only a stopped make-index leaves"""
+    return sorted(_ for _ in Path(folder).glob(f"{BUILD_FOLDER_PREFIX}*") if _.is_dir())
 
 
 def _open_url(url: str, start: int = 0):
@@ -116,6 +123,8 @@ def check(parquet_path: str, archive: str = ARCHIVE):
     is_current = provenance.get("md5sum") == pvl.loads(fetch_label(newest, archive))["MD5_CHECKSUM"]
     built_from = provenance.get("volume", "unknown (not recorded in the file)")
     print(f"{'current' if is_current else 'stale'}: {parquet_path} was built from volume {built_from}, the newest volume is {newest}")
+    for folder in leftover_build_folders(Path(parquet_path).parent):
+        print(f"Leftover build folder {folder}; see make-index.")
 
 
 def main():
