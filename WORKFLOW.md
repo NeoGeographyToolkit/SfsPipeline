@@ -926,9 +926,9 @@ For the jitter path (structured shift), run the per-block refine instead, as bel
 
 Run the jitter re-registration over the full image set, the same list as bundle
 adjustment, never the thinned SfS subset. The dense tie-point network is what the
-per-block solve needs, so feed every image. Finer orientation knots track the
-shift better. Keep the anchor strength through `--anchor-dem-uncertainty` (a
-large value is light), over-provision anchors, and let the ratio caps prune.
+per-block solve needs, so feed every image. Keep the anchor strength through
+`--anchor-dem-uncertainty` (a large value is light), over-provision anchors, and
+let the ratio caps prune.
 
 For a set with borderline or edge frames, set `ANCHOR_DEM` to a genuine DEM
 padded well beyond the domain (4 km per side here) so the out-of-domain
@@ -943,15 +943,48 @@ a stuck node (a job that even `qdel -W force` will not remove) while the
 head-node run would have finished in under two minutes.
 
 ```bash
-qsub -V -m n -r n -N ba_jitter -q normal -W group_list=$groupName -j oe -S /bin/bash \
-  -l select=1:ncpus=28:model=bro_ele -l walltime=8:00:00 \
-  -v "NUM_ITER=75,NUM_PASSES=2,NUM_LINES_POS=15000,NUM_LINES_ORIENT=2000,DEM_UNC=20,\
-ANCHOR_DEM_UNC=20,NUM_ANCHOR=5000,MAX_PAIRWISE=5000,MAX_NUM_TRI=300000,\
-MAX_GCP_TO_TRI_RATIO=2.0,MAX_ANCHOR_TO_TRI_RATIO=4.0,\
-ANCHOR_DEM=ref/lola_1mpp_pad4k.tif" \
-  -- jitter_gcp.sh ba_htdem/run-image_list.txt ba_htdem/run-camera_list.txt \
+qsub -V -m n -r y -N ba_jitter -q long -W group_list=$groupName -j oe -S /bin/bash \
+  -l select=1:ncpus=128:model=rom_ait -l walltime=24:00:00                         \
+  -v "NUM_ITER=50,NUM_PASSES=2,ANCHOR_DEM=ref/lola_1mpp_pad4k.tif"                 \
+  -- jitter_gcp.sh ba_htdem/run-image_list.txt ba_htdem/run-camera_list.txt        \
      ref/lola_1mpp.tif sfs_ref_corr/run.gcp ba_htdem/run ba_jitter $(pwd)
 ```
+
+### Fine orientation sampling, a hard-earned lesson
+
+On a 971-image LRO NAC site, a handful of images were misregistered in every
+jitter solve, whatever the orientation uncertainty, GCP, anchor, match, or
+iteration settings, and they had to be removed by hand. The cause was the
+orientation knot spacing. `jitter_solve` resamples the input camera attitude by
+picking the attitude at each new knot and dropping the samples in between. With
+knots every 2000 lines, real high-frequency attitude detail of some images was
+thrown away before the solve even started, and no constraint can bring it back.
+With knots every 500 lines (`NUM_LINES_ORIENT=500`, the default) the same images
+registered cleanly, the share of image-to-image misfits above 1 pixel dropped by
+about a quarter, and no image had to be removed. It was not slower.
+
+The orientation uncertainty (`ORIENTATION_UNC`) matters much less than it seemed.
+With 2000-line knots a very tight value of 3 m scored best, but it was propping
+up the images that had lost attitude detail. With 500-line knots, values of 3,
+20, and 50 m gave the same result. Its job is to keep the image ends from
+blowing up, not to steer the orientation into place, so keep it loose (the
+default 20). A tight value can keep cameras from making a legitimate correction
+of several meters and stall the convergence.
+
+The validated run used these defaults with GCP sigma 5 (`GCP_SIGMA=5` for
+`dem2gcp.sh`), position knots every 15000 lines, about 1.13M tie points, 268k
+GCP, and 1.1M anchors, with 2 passes of 50 iterations. It took 5.4 hours and
+about 87 GB of memory on one 128-core `rom_ait` node. A GCP sigma between 1 and
+5 is suggested in general. Finer position knots, such as every 4000 lines, will
+likely also work, but that was not evaluated. Memory grows with the number of
+tie points, GCP, and anchors, so a notably larger problem may run out of memory
+on a node with less RAM. If memory is tight, reducing the number of anchors
+(`MAX_ANCHOR_TO_TRI_RATIO`) may be fine, since the orientation uncertainty can
+also hold the poses (not evaluated either).
+
+Some images, for example very off-nadir ones or ones with particularly bad
+jitter, may still misbehave. If their registration to the other images is poor
+after the solve, remove them by hand.
 
 `CAM_POS_UNC` is 20,20. A reasonably tight camera position uncertainty such as
 20,20 is suggested, because the dominant effect of this refinement is a change in
@@ -961,23 +994,14 @@ applied through the script default rather than `-v`, because its comma would
 break the `qsub` comma-delimited variable list (the job would then run with a
 single wrong value).
 
-`MAX_NUM_TRI` is the main control: at `--max-gcp-to-tri-points-ratio 2.0` and
-`--max-anchor-points-to-tri-points-ratio 4.0` it sets the GCP cap at twice its
-value and the anchor cap at four times it. `dem2gcp` emits up to 1M GCP, so GCP
-availability never binds, the ratio does. Size it by the number of orientation
-knots, which scales with the image count (knots per image is the image line count
-divided by `NUM_LINES_ORIENT`), not by domain area. A roughly 14 by 10 km lunar-polar site
-with 300 to 1000 full-resolution NAC images runs well around 300k tri,
-which keeps a few tri per knot and lifts the GCP cap to 600k and the anchor cap to
-1.2M, dense enough to resolve a smooth few-meter shift. Fewer or smaller
-images need less, a site larger than about 15 by 15 km, or a longer track with
-more frames, needs more. Read the actual tri, GCP, and anchor counts that
-`jitter_solve` prints at startup on the first run and
-retune rather than guessing. Runtime scales with image count times residual-block
-count: a validated reference point is about 1000 images at 80k tri finishing in
-roughly 3.5 h on one 28-core node, so 1200 images at 120k tri is about 5 to 6 h,
-within an 8 h wall. Record the elapsed time and peak memory of each solve so the
-next estimate has a basis.
+`MAX_NUM_TRI` (default 1200000) is the main control. The GCP and anchor caps are
+set relative to it, at `MAX_GCP_TO_TRI_RATIO` (0.5) and `MAX_ANCHOR_TO_TRI_RATIO`
+(1.0) times its value. It is a cap: the solve takes what the tie data offers, so
+a high value is cheap. The default suits a site up to about 20 by 15 km with
+about 1000 NAC images. A larger site, or a longer track with more frames, needs
+more. Read the actual tri, GCP, and anchor counts that `jitter_solve` prints at
+startup and retune rather than guessing. Record the elapsed time and peak memory
+of each solve so the next estimate has a basis.
 
 Do not shrink `MAX_NUM_TRI` for a small site: it is backwards. A small, image-poor
 site (for example a 5 km, roughly 280-image polar site) already has a sparse tie

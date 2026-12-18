@@ -13,7 +13,7 @@
 #
 # Tuned for a GENTLE global re-registration (a ~few-meter SfS->LOLA shift), NOT
 # high-frequency jitter: tight camera-position clamp, coarse position knots,
-# orientation knots at 2000 lines, and anchor points kept fairly tight (strength
+# fine orientation knots (500 lines), and anchor points kept fairly tight (strength
 # set by --anchor-dem-uncertainty; --anchor-weight is deprecated), since the GCP
 # do the real registration. See the jitter-solve and sfs-run-align skills.
 #
@@ -31,10 +31,15 @@
 #   currDir      working dir (cd here first)
 #
 # Env vars (defaults in parens) - the gentle-align settings:
-#   NUM_LINES_POS      (4000)   --num-lines-per-position (coarse = stiff)
-#   NUM_LINES_ORIENT   (2000)   --num-lines-per-orientation (NEVER below 1000,
-#                               the smearing trap; finer knots track the shift
-#                               better, kept stable by the many anchor points)
+#   NUM_LINES_POS      (15000)  --num-lines-per-position (coarse = stiff). Validated
+#                               at 15000. Finer, such as 4000, likely also works
+#                               (not yet evaluated).
+#   NUM_LINES_ORIENT   (500)    --num-lines-per-orientation. Fine sampling is needed in
+#                               general: coarser knots point-sample away real attitude
+#                               detail of the input cameras, and those images are then
+#                               misregistered whatever the other settings. The orientation
+#                               uncertainty and the anchors keep 500-line knots from
+#                               oscillating.
 #   CAM_POS_UNC        (20,20)  --camera-position-uncertainty (meters; gentle,
 #                               loose enough to let cameras follow the GCP pull)
 #   DEM_UNC            (20)     --heights-from-dem-uncertainty
@@ -60,8 +65,10 @@
 #   ROBUST_THRESHOLD   (2)      --robust-threshold (reprojection; NOT GCP)
 #   GCP_ROBUST_THRESHOLD (-1=off) --gcp-robust-threshold (GCP position residual, sigma
 #                               units; set ~20 for a 5-10 m shift to down-weight only outliers)
-#   ORIENTATION_UNC    (20)     --orientation-uncertainty (per-pose guard, meters;
-#                               loose, only keeps a camera from flying off)
+#   ORIENTATION_UNC    (20)     --orientation-uncertainty (per pose, meters).
+#                               Its job is to prevent blow-ups, not to steer the
+#                               orientation into place, so keep it loose. 3, 20 and 50
+#                               scored the same with 500-line knots.
 #   Balance caps (ASP build 2026/10+, always passed):
 #   MAX_NUM_TRI          (1200000) --max-num-tri-points (the master knob)
 #   MAX_GCP_TO_TRI_RATIO (0.5)     --max-gcp-to-tri-points-ratio (a safety cap, relative
@@ -79,9 +86,16 @@
 # on one site they were a single high-sun orbit group with plenty of matches,
 # which suggests a bias in their matches against low-sun images (unverified).
 #
-# On one ~1000-image polar site (2026-12) a tighter guard and stiffer position
-# knots scored better: ORIENTATION_UNC=3 and NUM_LINES_POS=15000, with GCP sigma
-# 5. More freedom did not help there. This was observed, not proven in general.
+# Validated recipe (2026-12, 971 LRO NAC images, ~20 by 15 km polar site): these
+# defaults, with GCP sigma 5 in dem2gcp.sh (a value between 1 and 5 is suggested).
+# About 1.13M tie points, 268k GCP, 1.1M anchors, 2 passes x 50 iterations, took
+# 5.4 h and ~87 GB on one 128-core rom_ait node. Memory grows with the control-point
+# total, so a notably larger problem may not fit a smaller-memory node. If memory is
+# tight, fewer anchors (a smaller MAX_ANCHOR_TO_TRI_RATIO) may be fine, as the
+# orientation uncertainty also holds the poses (not yet evaluated).
+# Some images (for example very off-nadir, or with particularly bad jitter) may
+# still misbehave. Remove them by hand after the solve if their registration to the
+# others is poor.
 
 set -u
 
@@ -99,8 +113,8 @@ outDir=$1;      shift
 currDir=$1;     shift
 cd $currDir
 
-numLinesPos=${NUM_LINES_POS:-4000}
-numLinesOrient=${NUM_LINES_ORIENT:-2000}
+numLinesPos=${NUM_LINES_POS:-15000}
+numLinesOrient=${NUM_LINES_ORIENT:-500}
 camPosUnc=${CAM_POS_UNC:-20,20}
 demUnc=${DEM_UNC:-20}
 anchorDem=${ANCHOR_DEM:-$dem}
@@ -117,9 +131,9 @@ robustThresh=${ROBUST_THRESHOLD:-2}
 # (about 20 for a 5-10 m SfS->LOLA shift) so real control keeps full pull and only true
 # outliers soften.
 gcpRobustThresh=${GCP_ROBUST_THRESHOLD:--1}
-# Per-pose metric orientation guard (1 sigma, meters). 0 = off. Holds every orientation
+# Per-pose metric orientation uncertainty (1 sigma, meters). 0 = off. Holds every orientation
 # knot (incl yaw) regardless of anchor coverage. The default is loose, so the cameras
-# still move. Tighten it (e.g. 3) if a few images bend or swing at their ends.
+# still move. It prevents blow-ups and should not be used to hold misregistered images still.
 orientUnc=${ORIENTATION_UNC:-20}
 
 # Balance caps (ASP build 2026/10+, always passed). MAX_NUM_TRI is the master knob; the
