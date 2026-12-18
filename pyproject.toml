@@ -54,7 +54,7 @@ readme = {file = "README.md"}
 provenance           = "sfs.get_current_provenance:main"
 prep-index           = "sfs.process_lroc_cumulative_index:main"
 make-index           = "sfs.resources.process:main"
-check-parquet        = "sfs.cumulative_index_archive:main"
+check-index          = "sfs.cumulative_index_archive:main"
 find-image-overlaps  = "sfs.find_overlaps_for_bundle_adjust:main"
 sfs-cover            = "sfs.new_sfs_cover:main"
 find-stereo          = "sfs.find_stereo_pairs:main"

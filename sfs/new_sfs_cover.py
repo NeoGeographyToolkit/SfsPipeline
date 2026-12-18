@@ -34,7 +34,8 @@ from .proj_utils import make_stereographic_moon_projection, moon_crs_ge
 from .ground_azimuth import ground_azimuth_scalar as ground_azimuth
 from .utils import get_embedded_provenance
 
-# FILE_SPECIFICATION_NAME in the index is the path of an image below this address
+# FILE_SPECIFICATION_NAME in the cumulative index is the path of an
+# image below this address
 IMG_ARCHIVE = "https://pds.lroc.im-ldi.com/data/"
 
 # The filter options, each with the SQL condition that an image must meet to be kept

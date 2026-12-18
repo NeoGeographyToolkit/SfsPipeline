@@ -1,6 +1,6 @@
-"""Tests of make-index, check-parquet, and sfs-cover on a tiny made-up index,
-fetched from a local web server. Run in the SfsPipeline environment, from the
-top folder of the repository, with:
+"""Tests of make-index, check-index, and sfs-cover on a tiny made-up
+cumulative index, fetched from a local web server. Run in the
+SfsPipeline environment, from the top folder of the repository, with:
 
     python -m unittest discover tests
 """
@@ -172,7 +172,8 @@ class TestCumulativeIndex(unittest.TestCase):
         self.assertEqual((self.lbl.parent / "lists/products.txt").read_text(), "")
 
     def test_images_without_a_center_get_no_azimuth(self):
-        # the index writes 999.99 where an image has no center
+        # the cumulative index writes 999.99 where an image has no
+        # center
         add_volume(self.archive, "LROLRC_0002A", [*IMAGES, ("M4LE", "0.1", "999.99", "999.99")])
         out = self.lbl.parent / "out"
         self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)
@@ -250,10 +251,10 @@ class TestCumulativeIndex(unittest.TestCase):
         out = self.lbl.parent / "out"
         self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)
         south = str(out / "lroc_cumulative_south_polar.parquet")
-        check_parquet = ["sfs.cumulative_index_archive", south, "--archive", self.url]
-        self.assertTrue(self.run_tool(*check_parquet, status=0).startswith("current"))
+        check_index = ["sfs.cumulative_index_archive", south, "--archive", self.url]
+        self.assertTrue(self.run_tool(*check_index, status=0).startswith("current"))
         add_volume(self.archive, "LROLRC_0002A")
-        self.assertTrue(self.run_tool(*check_parquet, status=1).startswith("stale"))
+        self.assertTrue(self.run_tool(*check_index, status=1).startswith("stale"))
         self.assertIn("Error:", self.run_tool("sfs.cumulative_index_archive", south, "--archive", f"{self.url}/missing", status=2))
 
     def test_fetch_replaces_a_table_without_its_label_and_old_partial_tables(self):

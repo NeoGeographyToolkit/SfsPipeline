@@ -89,7 +89,7 @@ def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool 
   """Build the geoparquet files of the LROC cumulative index.
 
   Parameters:
-      lbl_path: the index's label, with its .TAB file beside it.
+      lbl_path: the cumulative index's label, with its .TAB file beside it.
       out_dir: folder for the Parquet files (default: the label's folder).
       fetch: download the label and the table from the archive if they are missing.
       archive: address of the PDS archive.

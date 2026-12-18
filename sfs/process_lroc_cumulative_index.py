@@ -26,8 +26,8 @@ def run(lbl_path: str = 'CUMINDEX.LBL', out_dir: str | None = None):
 
     print("Read metadata from cumulative label")
     # Connect to DuckDB. Past the memory limit, it spills to
-    # temp_directory, so the build stays under 4 GB, even for an index
-    # twice as large as in 2026
+    # temp_directory, so the build stays under 4 GB, even for a
+    # cumulative index twice as large as in 2026
     con = duckdb.connect(config = {'threads': 4, 'memory_limit': '2GB', 'temp_directory': str(out_dir / 'duckdb_spill')})
     con.install_extension("spatial")
     con.load_extension("spatial")
@@ -99,8 +99,8 @@ def run(lbl_path: str = 'CUMINDEX.LBL', out_dir: str | None = None):
     """).pl()
     # in slices, because the intermediate arrays in ground_azimuth take
     # several times the memory of its result. An image without a valid
-    # center or point (the index writes 999.99 where it has none) gets no
-    # azimuth: NaN, which becomes a missing value
+    # center or point (the cumulative index writes 999.99 where it has
+    # none) gets no azimuth: NaN, which becomes a missing value
     def azimuth(part: pl.DataFrame, point: str) -> pl.Series:
         lats = [part[f"{_}_LATITUDE"].to_numpy() for _ in ("CENTER", point)]
         lons = [part[f"{_}_LONGITUDE"].to_numpy() for _ in ("CENTER", point)]
