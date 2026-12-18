@@ -16,6 +16,8 @@ import unittest
 from functools import partial
 from pathlib import Path
 
+import duckdb
+
 from sfs.cumulative_index_archive import EDR_FOLDER, check, fetch_cumindex
 from sfs.utils import get_embedded_provenance
 
@@ -33,32 +35,32 @@ COLUMNS = {
     "LOWER_LEFT_LATITUDE": "-89.9", "LOWER_LEFT_LONGITUDE": "40.5", "UPPER_LEFT_LATITUDE": "-89.1", "UPPER_LEFT_LONGITUDE": "40.5",
     "TARGET_CENTER_DISTANCE": "1780.4",
 }
-# product ID, slew angle, and incidence angle. No image has an incidence between 87 and 89
+# product ID, slew angle, incidence angle, and optionally center latitude. No image has an incidence between 87 and 89
 IMAGES = [("M3RE", "0.1", "90.5"), ("M1LE", "-20.1", "85.5"), ("M2LE", "15.1", "86.5")]
 # south polar stereographic, in meters, around latitude -89.5 and longitude 45.5
 POLYGON = "POLYGON((10000 10000, 11000 10000, 11000 11000, 10000 11000, 10000 10000))"
 
 
-def make_table(volume: str) -> bytes:
+def make_table(volume: str, images: list[tuple] = IMAGES) -> bytes:
     records = []
-    for pid, slew, incidence in IMAGES:
+    for pid, slew, incidence, *center in images:
         values = {
             "VOLUME_ID": f'"{volume}"', "FILE_SPECIFICATION_NAME": f'" LRO-L-LROC-2-EDR-V1.0/{volume}/DATA/{pid}.IMG"',
             "PRODUCT_ID": f'" {pid}"', "SLEW_ANGLE": slew, "INCIDENCE_ANGLE": incidence,
-        }
+        } | ({"CENTER_LATITUDE": center[0]} if center else {})
         records.append(",".join((COLUMNS | values).values()).ljust(700) + "\r\n")
     return "".join(records).encode()
 
 
-def add_volume(archive: Path, volume: str):
+def add_volume(archive: Path, volume: str, images: list[tuple] = IMAGES):
     """Add a volume with its index to the archive folder, and to the folder's listing"""
     folder = archive / EDR_FOLDER / volume / "INDEX"
     folder.mkdir(parents=True)
-    table = make_table(volume)
+    table = make_table(volume, images)
     columns = "".join(f"  OBJECT = COLUMN\n    NAME = {_}\n  END_OBJECT = COLUMN\n" for _ in COLUMNS)
     (folder / "CUMINDEX.TAB").write_bytes(table)
     (folder / "CUMINDEX.LBL").write_text(
-        f'PDS_VERSION_ID = PDS3\nRECORD_BYTES = {len(table) // len(IMAGES)}\nFILE_RECORDS = {len(IMAGES)}\n'
+        f'PDS_VERSION_ID = PDS3\nRECORD_BYTES = {len(table) // len(images)}\nFILE_RECORDS = {len(images)}\n'
         f'MD5_CHECKSUM = "{hashlib.md5(table).hexdigest()}"\nOBJECT = INDEX_TABLE\n{columns}END_OBJECT = INDEX_TABLE\nEND\n'
     )
     # http.server ignores the query of the listing's address and answers with index.html
@@ -165,6 +167,18 @@ class TestCumulativeIndex(unittest.TestCase):
         self.assertIn("--max-incidence 86.0 drops 2 of the 3 images", stdout)
         self.assertIn("together drop 3", stdout)
         self.assertEqual((self.lbl.parent / "lists/products.txt").read_text(), "")
+
+    def test_images_without_a_center_get_no_azimuth(self):
+        # the index writes 999.99 where an image has no center
+        add_volume(self.archive, "LROLRC_0002A", [*IMAGES, ("M4LE", "0.1", "999.99", "999.99")])
+        out = self.lbl.parent / "out"
+        self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)
+        rows = duckdb.sql(
+            f"SELECT PRODUCT_ID, SUB_SOLAR_GROUND_AZIMUTH, SUB_SPACECRAFT_GROUND_AZIMUTH FROM '{out / 'lroc_cumulative.parquet'}' ORDER BY PRODUCT_ID"
+        ).fetchall()
+        self.assertEqual([_[0] for _ in rows], ["M1LE", "M2LE", "M3RE", "M4LE"])
+        self.assertEqual(rows[3][1:], (None, None))
+        self.assertTrue(all(isinstance(_, float) for row in rows[:3] for _ in row[1:]))
 
 
 if __name__ == "__main__":

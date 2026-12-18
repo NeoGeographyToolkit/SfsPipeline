@@ -1,6 +1,7 @@
 from pathlib import Path
 import fire
 import duckdb
+import numpy as np
 import pvl
 import polars as pl
 from .ground_azimuth import ground_azimuth_numpy as ground_azimuth
@@ -97,23 +98,18 @@ def run(lbl_path: str = 'CUMINDEX.LBL', out_dir: str | None = None):
         FROM cleaned
     """).pl()
     # in slices, because the intermediate arrays in ground_azimuth take
-    # several times the memory of its result
+    # several times the memory of its result. An image without a valid
+    # center or point (the index writes 999.99 where it has none) gets no
+    # azimuth: NaN, which becomes a missing value
+    def azimuth(part: pl.DataFrame, point: str) -> pl.Series:
+        lats = [part[f"{_}_LATITUDE"].to_numpy() for _ in ("CENTER", point)]
+        lons = [part[f"{_}_LONGITUDE"].to_numpy() for _ in ("CENTER", point)]
+        valid = np.logical_and.reduce([np.abs(_) <= 90.0 for _ in lats] + [np.abs(_) <= 180.0 for _ in lons])
+        with np.errstate(all="ignore"):
+            values = ground_azimuth(lats[0], lons[0], lats[1], lons[1])
+        return pl.Series(f"{point}_GROUND_AZIMUTH", np.where(valid, values, np.nan), nan_to_null=True)
     ground_azimuths = pl.concat([
-        part.select(
-            'row_id',
-            *[
-                pl.Series(
-                    f"{point}_GROUND_AZIMUTH",
-                    ground_azimuth(
-                        part['CENTER_LATITUDE'].to_numpy(),
-                        part['CENTER_LONGITUDE'].to_numpy(),
-                        part[f'{point}_LATITUDE'].to_numpy(),
-                        part[f'{point}_LONGITUDE'].to_numpy()
-                    )
-                )
-                for point in ('SUB_SOLAR', 'SUB_SPACECRAFT')
-            ]
-        )
+        part.select('row_id', *[azimuth(part, point) for point in ('SUB_SOLAR', 'SUB_SPACECRAFT')])
         for part in df.iter_slices(250_000)
     ])
     del df
