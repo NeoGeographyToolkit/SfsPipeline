@@ -1,6 +1,6 @@
 """Tests of make-index, check-index, and sfs-cover on a tiny made-up
-cumulative index, fetched from a local web server. Run in the
-SfsPipeline environment, from the top folder of the repository, with:
+cumindex, fetched from a local web server. Run in the SfsPipeline
+environment, from the top folder of the repository, with:
 
     python -m unittest discover tests
 """
@@ -172,8 +172,7 @@ class TestCumulativeIndex(unittest.TestCase):
         self.assertEqual((self.lbl.parent / "lists/products.txt").read_text(), "")
 
     def test_images_without_a_center_get_no_azimuth(self):
-        # the cumulative index writes 999.99 where an image has no
-        # center
+        # cumindex writes 999.99 where an image has no center
         add_volume(self.archive, "LROLRC_0002A", [*IMAGES, ("M4LE", "0.1", "999.99", "999.99")])
         out = self.lbl.parent / "out"
         self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)

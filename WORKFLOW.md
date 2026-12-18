@@ -109,8 +109,8 @@ one of two routes. Each writes the `.IMG` URLs (`--output-urls`, for download) a
 the product ids (`--output-products`, for ingest).
 
 **Polar sites: the cumulative index (recommended there).** `sfs-cover` intersects
-the ROI with the footprints of LROC's cumulative index in polar stereographic
-coordinates, on this machine, so it has no trouble near the poles, where the ODE box
+the ROI with the footprints of LROC's PDS cumulative index ("cumindex") in polar
+stereographic coordinates, on this machine, so it has no trouble near the poles, where the ODE box
 search misses many images. Build the index once, in a folder that all sites can
 share, with the `SfsPipeline` environment active:
 
@@ -118,8 +118,8 @@ share, with the `SfsPipeline` environment active:
 make-index lroc_index/CUMINDEX.LBL --fetch
 ```
 
-This downloads the newest cumulative index (3.9 GB) from the PDS, resuming an
-interrupted download when it is run again, and writes three Parquet files beside it (or to
+This downloads the newest cumindex (3.9 GB) from the PDS, resuming an interrupted
+download when it is run again, and writes three Parquet files beside it (or to
 `--out_dir`): global, north polar, and south polar. On a workstation, the build takes
 about 1.5 minutes, 3 GB of memory, and 8 GB of temporary disk space, in a hidden
 folder that it removes even when stopped. Only a hard stop (`kill -9`, or a crash)
@@ -138,13 +138,12 @@ polar one. For the north polar one, add `--polygon_crs IAU_2015:30130`. No image
 filtered out by default. `--max-incidence`, `--max-emission`, `--max-resolution`,
 `--max-slew`, and `--min-area-fraction` each drop images, and print how many.
 
-LROC keeps adding images, each time with a new cumulative index. `check-index`
-downloads only the newest cumulative index's label (32 KB), says whether a Parquet
-file is `current` or `stale`, and exits with status 0 when current, 1 when stale, and
-2 on an error. `make-index` with `--update` instead of `--fetch` downloads the newest
-cumulative index and rebuilds the Parquet files, but only when they are stale. It
-keeps the old cumulative index until the new one is complete, so it needs room for
-both (about 8 GB):
+LROC keeps adding images, each time with a new cumindex. `check-index` downloads
+only the newest cumindex's label (32 KB), says whether a Parquet file is `current`
+or `stale`, and exits with status 0 when current, 1 when stale, and 2 on an error.
+`make-index` with `--update` instead of `--fetch` downloads the newest cumindex and
+rebuilds the Parquet files, but only when they are stale. It keeps the old cumindex
+until the new one is complete, so it needs room for both (about 8 GB):
 
 ```bash
 check-index lroc_index/lroc_cumulative_south_polar.parquet

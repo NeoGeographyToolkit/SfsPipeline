@@ -90,7 +90,7 @@ These entry points handle discovery, selection, and validation.
 the surrounding commands. This is just a reference.
 
 - `make-index`, `prep-index`, `provenance`: build the geoparquet LROC cumulative index (from `CUMINDEX.LBL`/`CUMINDEX.TAB`, which `make-index --fetch` downloads) with embedded provenance.
-- `check-index`: say whether a Parquet file from `make-index` is current or stale against the newest cumulative index in the PDS, and exit with 0 when current, 1 when stale, and 2 on an error.
+- `check-index`: say whether a Parquet file from `make-index` is current or stale against the newest cumindex in the PDS, and exit with 0 when current, 1 when stale, and 2 on an error.
 - `sfs-cover`: select the observations crossing an ROI polygon, recommended for polar sites. Writes product IDs and IMG URLs as `query_lro.py` does, a CSV, two plots, and, with `-g`, a GeoPackage.
 - `find-image-overlaps`: build a spatial/illumination connectivity graph from the cover GeoPackage. `--check_connectivity` reports component sizes, otherwise it writes the overlap list. Used for validation and downselect.
 - `verify-ba`: after bundle adjustment, report the largest connected camera component from the match-offset and residual stats so islands can be dropped.
