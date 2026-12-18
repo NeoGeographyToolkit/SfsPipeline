@@ -600,7 +600,7 @@ require quite some complex work. See also the ASP documentation on [handling
 failure](https://stereopipeline.readthedocs.io/en/latest/sfs_usage.html#sfs-fail).
 
 Jitter-solving, which is an advanced feature discussed below, can introduce its
-own issues. Especially with a loose orientation guard or finer orientation
+own issues. Especially with a loose orientation uncertainty or finer orientation
 knots, also screen for cameras with a catastrophic pose change using `cam_test`.
 Compare the pre-jitter camera against the jitter camera per image and drop any
 in the SfS set with a max pixel difference over about 250 px (severe over 1000
