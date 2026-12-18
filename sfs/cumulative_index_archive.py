@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import shutil
+import sys
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -71,45 +72,59 @@ def fetch_label(volume: str, archive: str = ARCHIVE) -> bytes:
         return src.read()
 
 
-def fetch_cumindex(lbl_path: str | Path, archive: str = ARCHIVE):
+def fetch_cumindex(lbl_path: str | Path, archive: str = ARCHIVE, update: bool = False) -> bool:
     """Download the newest volume's cumulative index, unless both files are there.
 
     The table (3.9 GB) goes to a .part file, which a later call resumes. It
-    gets its final name only when its size and MD5 match the label.
+    gets its final name only when its size and MD5 match the label, and only
+    then replaces an older table.
 
     Parameters:
         lbl_path: where the label goes. The table goes beside it, as .TAB.
         archive: address of the PDS archive.
+        update: also download it when both files are there but older than the newest volume.
+
+    Returns:
+        Whether it downloaded the cumulative index.
 
     Raises:
         RuntimeError: if the download stays incomplete or does not match the label.
     """
     lbl = Path(lbl_path).expanduser()
     tab = lbl.with_suffix(".TAB")
-    if lbl.is_file() and tab.is_file():
+    replace = lbl.is_file() and tab.is_file()
+    if replace and not update:
         print(f"{lbl} and {tab} are there already, nothing to fetch")
-        return
+        return False
     lbl.parent.mkdir(parents=True, exist_ok=True)
     volume = newest_volume(archive)
     label_bytes = fetch_label(volume, archive)
     label = pvl.loads(label_bytes)
     size = label["RECORD_BYTES"] * label["FILE_RECORDS"]
+    if replace and label["MD5_CHECKSUM"] == pvl.load(lbl)["MD5_CHECKSUM"] and tab.stat().st_size == size:
+        print(f"{lbl} and {tab} are those of the newest volume, {volume}, nothing to fetch")
+        return False
+    # a table without its label is kept only if it is the newest one
+    keep = tab.is_file() and not replace and tab.stat().st_size == size and compute_md5(tab) == label["MD5_CHECKSUM"]
     # with the volume in its name, a partial table is never resumed from another volume
-    table = tab if tab.is_file() else tab.with_name(f"{tab.name}.{volume}.part")
+    table = tab if keep else tab.with_name(f"{tab.name}.{volume}.part")
     if table != tab:
         _download(f"{archive}/{EDR_FOLDER}{volume}/INDEX/CUMINDEX.TAB", table, size)
-    if table.stat().st_size != size or compute_md5(table) != label["MD5_CHECKSUM"]:
-        if table != tab:
-            table.unlink()
+    if table != tab and (table.stat().st_size != size or compute_md5(table) != label["MD5_CHECKSUM"]):
+        table.unlink()
         raise RuntimeError(f"{table} does not match the size and MD5_CHECKSUM in the label of volume {volume}")
+    # the table first, so that a stop in between leaves a label that does not match it, which a later call replaces
+    os.replace(table, tab)
     lbl_part = lbl.with_name(f"{lbl.name}.part")
     lbl_part.write_bytes(label_bytes)
     os.replace(lbl_part, lbl)
-    os.replace(table, tab)
+    for stale in tab.parent.glob(f"{tab.name}.*.part"):
+        stale.unlink()
     print(f"Fetched the cumulative index of volume {volume} to {lbl} and {tab}")
+    return True
 
 
-def check(parquet_path: str, archive: str = ARCHIVE):
+def check(parquet_path: str, archive: str = ARCHIVE) -> bool:
     """Say whether a Parquet file from make-index is current or stale.
 
     Only the newest volume's label is downloaded, not its table.
@@ -117,6 +132,9 @@ def check(parquet_path: str, archive: str = ARCHIVE):
     Parameters:
         parquet_path: a Parquet file that make-index wrote.
         archive: address of the PDS archive.
+
+    Returns:
+        Whether the file is current.
     """
     provenance = json.loads(get_embedded_provenance(parquet_path) or "{}")
     newest = newest_volume(archive)
@@ -125,10 +143,30 @@ def check(parquet_path: str, archive: str = ARCHIVE):
     print(f"{'current' if is_current else 'stale'}: {parquet_path} was built from volume {built_from}, the newest volume is {newest}")
     for folder in leftover_build_folders(Path(parquet_path).parent):
         print(f"Leftover build folder {folder}; see make-index.")
+    return is_current
+
+
+def check_command(parquet_path: str, archive: str = ARCHIVE):
+    """Say whether a Parquet file from make-index is current or stale.
+
+    Exit with status 0 when it is current, 1 when it is stale, and 2 on an
+    error, such as an unreachable archive. Only the newest volume's label is
+    downloaded, not its table.
+
+    Parameters:
+        parquet_path: a Parquet file that make-index wrote.
+        archive: address of the PDS archive.
+    """
+    try:
+        is_current = check(parquet_path, archive)
+    except Exception as err:
+        print(f"Error: {err}", file=sys.stderr)
+        sys.exit(2)
+    sys.exit(0 if is_current else 1)
 
 
 def main():
-    fire.Fire(check)
+    fire.Fire(check_command)
 
 
 if __name__ == "__main__":

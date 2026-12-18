@@ -232,6 +232,39 @@ class TestCumulativeIndex(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError):
                     os.kill(sleep, 0)
 
+    def test_update_fetches_and_builds_only_when_stale(self):
+        out = self.lbl.parent / "out"
+        update = ["sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--update", "--archive", self.url]
+        self.run_tool(*update)
+        south = out / "lroc_cumulative_south_polar.parquet"
+        built = south.stat().st_mtime_ns
+        self.assertIn("nothing to build", self.run_tool(*update))
+        self.assertEqual(south.stat().st_mtime_ns, built)
+        add_volume(self.archive, "LROLRC_0002A")
+        self.assertIn("Fetched the cumulative index of volume LROLRC_0002A", self.run_tool(*update))
+        self.assertEqual(self.tab.read_bytes(), (self.archive / EDR_FOLDER / "LROLRC_0002A" / "INDEX" / "CUMINDEX.TAB").read_bytes())
+        self.assertIn('"volume":"LROLRC_0002A"', get_embedded_provenance(str(south)))
+        self.assertEqual(sorted(_.name for _ in self.lbl.parent.iterdir()), ["CUMINDEX.LBL", "CUMINDEX.TAB", "out"])
+
+    def test_check_exits_with_0_when_current_1_when_stale_and_2_on_an_error(self):
+        out = self.lbl.parent / "out"
+        self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)
+        south = str(out / "lroc_cumulative_south_polar.parquet")
+        check_parquet = ["sfs.cumulative_index_archive", south, "--archive", self.url]
+        self.assertTrue(self.run_tool(*check_parquet, status=0).startswith("current"))
+        add_volume(self.archive, "LROLRC_0002A")
+        self.assertTrue(self.run_tool(*check_parquet, status=1).startswith("stale"))
+        self.assertIn("Error:", self.run_tool("sfs.cumulative_index_archive", south, "--archive", f"{self.url}/missing", status=2))
+
+    def test_fetch_replaces_a_table_without_its_label_and_old_partial_tables(self):
+        # an older table, whose label was deleted, and a partial table of a volume that is not the newest
+        self.tab.write_bytes(make_table("LROLRC_0001A"))
+        old_part = self.tab.with_name("CUMINDEX.TAB.LROLRC_0001A.part")
+        old_part.write_bytes(b"x" * 1000)
+        self.call(fetch_cumindex, self.lbl, self.url)
+        self.assertEqual(self.tab.read_bytes(), self.served.read_bytes())
+        self.assertEqual(sorted(_.name for _ in self.lbl.parent.iterdir()), ["CUMINDEX.LBL", "CUMINDEX.TAB"])
+
 
 if __name__ == "__main__":
     unittest.main()

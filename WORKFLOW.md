@@ -139,12 +139,15 @@ filtered out by default. `--max-incidence`, `--max-emission`, `--max-resolution`
 `--max-slew`, and `--min-area-fraction` each drop images, and print how many.
 
 LROC keeps adding images, each time with a new index. `check-parquet` downloads only
-the newest index's label (32 KB), and says whether a Parquet file is `current` or
-`stale`. If it is stale, delete `CUMINDEX.LBL` and `CUMINDEX.TAB` and run the
-`make-index` command above again, with `--fetch`:
+the newest index's label (32 KB), says whether a Parquet file is `current` or
+`stale`, and exits with status 0 when current, 1 when stale, and 2 on an error.
+`make-index` with `--update` instead of `--fetch` downloads the newest index and
+rebuilds the Parquet files, but only when they are stale. It keeps the old index
+until the new one is complete, so it needs room for both (about 8 GB):
 
 ```bash
 check-parquet lroc_index/lroc_cumulative_south_polar.parquet
+make-index lroc_index/CUMINDEX.LBL --update
 ```
 
 **Other sites: ODE.** `query_lro.sh` queries the PDS Orbital Data Explorer by DEM

@@ -13,6 +13,7 @@ import fire
 import pvl
 import sh
 from sfs.cumulative_index_archive import ARCHIVE, BUILD_FOLDER_PREFIX, fetch_cumindex, leftover_build_folders
+from sfs.utils import get_embedded_provenance
 
 # Get the directory of the current file
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -75,7 +76,16 @@ def _age(folder: Path) -> str:
   return f"{minutes:.0f} minutes" if minutes < 120 else f"{minutes / 60:.1f} hours" if minutes < 2880 else f"{minutes / 1440:.1f} days"
 
 
-def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool = False, archive: str = ARCHIVE, clean: bool = False):
+PARQUET_FILES = ("lroc_cumulative.parquet", "lroc_cumulative_north_polar.parquet", "lroc_cumulative_south_polar.parquet")
+
+
+def _built_from(out: Path, lbl: Path) -> bool:
+  """Say whether all Parquet files in out were built from the table that lbl describes"""
+  md5 = pvl.load(lbl)["MD5_CHECKSUM"]
+  return all((out / _).is_file() and json.loads(get_embedded_provenance(str(out / _)) or "{}").get("md5sum") == md5 for _ in PARQUET_FILES)
+
+
+def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool = False, archive: str = ARCHIVE, clean: bool = False, update: bool = False):
   """Build the geoparquet files of the LROC cumulative index.
 
   Parameters:
@@ -84,6 +94,7 @@ def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool 
       fetch: download the label and the table from the archive if they are missing.
       archive: address of the PDS archive.
       clean: first remove the build folders that a stopped make-index left in the output folder.
+      update: download the newest label and table when the ones here are missing or older, and build only when the Parquet files are not built from them.
   """
   lbl = Path(lbl_path).expanduser()
   tab = lbl.with_suffix(".TAB")
@@ -96,8 +107,11 @@ def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool 
   for folder in leftovers:
     shutil.rmtree(folder)
     print(f"removed {folder}")
-  if fetch:
-    fetch_cumindex(lbl, archive)
+  if fetch or update:
+    fetch_cumindex(lbl, archive, update)
+  if update and _built_from(out, lbl):
+    print(f"The Parquet files in {out} are built from {lbl}, nothing to build")
+    return
   print("Gathering Provenance...")
   # gather provenance info
   provenance = sh.Command("provenance")(str(tab)).rstrip() if tab.is_file() else sh.Command("provenance")().rstrip()
