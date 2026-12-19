@@ -234,6 +234,35 @@ class TestCumulativeIndex(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError):
                     os.kill(sleep, 0)
 
+    def test_a_hangup_that_nohup_ignores_stays_ignored(self):
+        script = (
+            "import sys, tempfile\n"
+            "from sfs.resources import process\n"
+            "process._catch_stops()\n"
+            "with tempfile.TemporaryDirectory(prefix='.make-index-', dir=sys.argv[1]) as work:\n"
+            "    process._run('sh', '-c', 'sleep 60 & echo $! > \"$0\"/sleep.pid; wait', sys.argv[1])\n"
+        )
+        folder = Path(tempfile.mkdtemp(dir=self.lbl.parent))
+        pid_file = folder / "sleep.pid"
+        # start it as nohup does, with SIGHUP ignored
+        proc = subprocess.Popen([sys.executable, "-c", script, str(folder)], env=os.environ | {"PYTHONPATH": str(REPO)},
+                                preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        self.addCleanup(proc.kill)
+        for _ in range(300):
+            if pid_file.exists() and pid_file.read_text().strip():
+                break
+            time.sleep(0.1)
+        sleep = int(pid_file.read_text())
+        proc.send_signal(signal.SIGHUP)
+        time.sleep(1)
+        self.assertIsNone(proc.poll())
+        os.kill(sleep, 0)
+        self.assertEqual(len(list(folder.glob(".make-index-*"))), 1)
+        # other stop signals still end it and remove the build folder
+        proc.send_signal(signal.SIGTERM)
+        self.assertEqual(proc.wait(timeout=30), 128 + signal.SIGTERM)
+        self.assertEqual(list(folder.glob(".make-index-*")), [])
+
     def test_update_fetches_and_builds_only_when_stale(self):
         out = self.lbl.parent / "out"
         update = ["sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--update", "--archive", self.url]

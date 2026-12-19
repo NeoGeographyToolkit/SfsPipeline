@@ -67,7 +67,10 @@ def _stop(signum, frame):
 def _catch_stops():
   """Clean up on Ctrl-C, kill, and a closed terminal, which reach only this process, as its commands run in groups of their own"""
   for signum in STOP_SIGNALS:
-    signal.signal(signum, _stop)
+    # a signal that the caller ignores stays ignored, as nohup ignores
+    # SIGHUP and a shell script's background job ignores SIGINT
+    if signal.getsignal(signum) is not signal.SIG_IGN:
+      signal.signal(signum, _stop)
 
 
 def _age(folder: Path) -> str:
