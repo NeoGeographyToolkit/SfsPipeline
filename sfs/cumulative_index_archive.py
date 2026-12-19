@@ -104,8 +104,10 @@ def fetch_cumindex(lbl_path: str | Path, archive: str = ARCHIVE, update: bool = 
     if replace and label["MD5_CHECKSUM"] == pvl.load(lbl)["MD5_CHECKSUM"] and tab.stat().st_size == size:
         print(f"{lbl} and {tab} are those of the newest volume, {volume}, nothing to fetch")
         return False
-    # a table without its label is kept only if it is the newest one
-    keep = tab.is_file() and not replace and tab.stat().st_size == size and compute_md5(tab) == label["MD5_CHECKSUM"]
+    # a table is kept if it is the newest one, also without its label
+    # or beside an older label, which a stop between the renames below
+    # leaves
+    keep = tab.is_file() and tab.stat().st_size == size and compute_md5(tab) == label["MD5_CHECKSUM"]
     # with the volume in its name, a partial table is never resumed from another volume
     table = tab if keep else tab.with_name(f"{tab.name}.{volume}.part")
     if table != tab:
@@ -113,7 +115,9 @@ def fetch_cumindex(lbl_path: str | Path, archive: str = ARCHIVE, update: bool = 
     if table != tab and (table.stat().st_size != size or compute_md5(table) != label["MD5_CHECKSUM"]):
         table.unlink()
         raise RuntimeError(f"{table} does not match the size and MD5_CHECKSUM in the label of volume {volume}")
-    # the table first, so that a stop in between leaves a label that does not match it, which a later call replaces
+    # the table first, so that a stop in between leaves a label that
+    # does not match it, which a later call with update replaces,
+    # keeping the table
     os.replace(table, tab)
     lbl_part = lbl.with_name(f"{lbl.name}.part")
     lbl_part.write_bytes(label_bytes)

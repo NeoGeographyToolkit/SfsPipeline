@@ -296,6 +296,17 @@ class TestCumulativeIndex(unittest.TestCase):
         self.assertEqual(self.tab.read_bytes(), self.served.read_bytes())
         self.assertEqual(sorted(_.name for _ in self.lbl.parent.iterdir()), ["CUMINDEX.LBL", "CUMINDEX.TAB"])
 
+    def test_update_keeps_the_newest_table_beside_an_older_label(self):
+        # what a stop between the two renames of a fetch leaves
+        self.call(fetch_cumindex, self.lbl, self.url)
+        add_volume(self.archive, "LROLRC_0002A")
+        newest = self.archive / EDR_FOLDER / "LROLRC_0002A" / "INDEX"
+        self.tab.write_bytes((newest / "CUMINDEX.TAB").read_bytes())
+        self.handler.ranges = True
+        self.assertIn("LROLRC_0002A", self.call(fetch_cumindex, self.lbl, self.url, True))
+        self.assertEqual(self.handler.requested, [])
+        self.assertEqual(self.lbl.read_bytes(), (newest / "CUMINDEX.LBL").read_bytes())
+
     def test_update_db_replaces_the_footprints_of_sfs_cover_output(self):
         out = self.lbl.parent / "out"
         self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)
