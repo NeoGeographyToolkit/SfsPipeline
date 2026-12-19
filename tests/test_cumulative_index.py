@@ -21,10 +21,16 @@ from pathlib import Path
 
 import duckdb
 import geopandas as gp
+import pyproj
+import shapely
 from shapely.affinity import translate
 
 from sfs.cumulative_index_archive import EDR_FOLDER, check, fetch_cumindex
 from sfs.utils import get_embedded_provenance
+
+# Oleg's independent azimuth, beside this file
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ground_azimuth import angle_error, reference_azimuth  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -48,11 +54,13 @@ POLYGON = "POLYGON((10000 10000, 11000 10000, 11000 11000, 10000 11000, 10000 10
 
 def make_table(volume: str, images: list[tuple] = IMAGES) -> bytes:
     records = []
-    for pid, slew, incidence, *center in images:
+    # after the incidence, an image may give its center latitude, or a
+    # dict of other columns
+    for pid, slew, incidence, *more in images:
         values = {
             "VOLUME_ID": f'"{volume}"', "FILE_SPECIFICATION_NAME": f'" LRO-L-LROC-2-EDR-V1.0/{volume}/DATA/{pid}.IMG"',
             "PRODUCT_ID": f'" {pid}"', "SLEW_ANGLE": slew, "INCIDENCE_ANGLE": incidence,
-        } | ({"CENTER_LATITUDE": center[0]} if center else {})
+        } | ({"CENTER_LATITUDE": more[0]} if more and isinstance(more[0], str) else {}) | (more[-1] if more and isinstance(more[-1], dict) else {})
         records.append(",".join((COLUMNS | values).values()).ljust(700) + "\r\n")
     return "".join(records).encode()
 
@@ -172,6 +180,71 @@ class TestCumulativeIndex(unittest.TestCase):
         self.assertIn("--max-incidence 86.0 drops 2 of the 3 images", stdout)
         self.assertIn("together drop 3", stdout)
         self.assertEqual((self.lbl.parent / "lists/products.txt").read_text(), "")
+
+    def test_cover_against_independent_computations(self):
+        # corners from longitude w to e and latitude -89.1 to -89.9,
+        # each image with its own sub-solar longitude (0 to 360, as in
+        # cumindex) and filter values
+        def image(pid, slew, incidence, w, e, sub_solar_longitude, emission="1.7", resolution="1.5"):
+            corners = {f"{v}_{h}_LONGITUDE": str(e if h == "RIGHT" else w) for v in ("UPPER", "LOWER") for h in ("RIGHT", "LEFT")}
+            corners |= {f"{v}_{h}_LATITUDE": "-89.1" if v == "UPPER" else "-89.9" for v in ("UPPER", "LOWER") for h in ("RIGHT", "LEFT")}
+            return pid, slew, incidence, corners | {
+                "SUB_SOLAR_LONGITUDE": sub_solar_longitude, "EMISSION_ANGLE": emission, "RESOLUTION": resolution}
+        images = [
+            image("M10LE", "0.1", "85.0", 40.5, 50.5, "90.5"),
+            # partly over the polygon, with the incidence at the limit
+            image("M11LE", "-9.0", "86.0", 46.0, 56.0, "190.0"),
+            image("M12RE", "0.5", "86.5", 40.5, 50.5, "359.5"),
+            image("M13RE", "0.0", "80.0", 40.5, 50.5, "0.5", emission="25.0"),
+            image("M14LE", "0.0", "80.0", 40.5, 50.5, "270.0", resolution="6.0"),
+            image("M15LE", "-12.0", "80.0", 40.5, 50.5, "10.0"),
+            # far from the polygon
+            image("M16LE", "0.0", "80.0", 220.0, 230.0, "10.0"),
+        ]
+        add_volume(self.archive, "LROLRC_0002A", images)
+        out = self.lbl.parent / "out"
+        self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)
+        south = str(out / "lroc_cumulative_south_polar.parquet")
+
+        # the reference: each footprint's corners projected with pyproj,
+        # areas and the centroid from shapely, the azimuth from the
+        # vector formula of test_ground_azimuth.py
+        to_polar = pyproj.Transformer.from_crs("IAU_2015:30100", "IAU_2015:30135", always_xy=True)
+        roi = shapely.from_wkt(POLYGON)
+        center_lon, center_lat = to_polar.transform(roi.centroid.x, roi.centroid.y, direction="INVERSE")
+        expected = {}
+        for pid, slew, incidence, columns in images:
+            corners = [(columns[f"{_}_LONGITUDE"], columns[f"{_}_LATITUDE"]) for _ in ("LOWER_RIGHT", "UPPER_RIGHT", "UPPER_LEFT", "LOWER_LEFT")]
+            footprint = shapely.Polygon([to_polar.transform(float(lon), float(lat)) for lon, lat in corners])
+            if footprint.intersects(roi):
+                expected[pid] = {
+                    "fraction": footprint.intersection(roi).area / roi.area,
+                    "azimuth": float(reference_azimuth(center_lat, center_lon, float(COLUMNS["SUB_SOLAR_LATITUDE"]), float(columns["SUB_SOLAR_LONGITUDE"]))),
+                    "incidence": float(incidence), "emission": float(columns["EMISSION_ANGLE"]),
+                    "resolution": float(columns["RESOLUTION"]), "slew": abs(float(slew)),
+                }
+        self.assertEqual(sorted(expected), ["M10LE", "M11LE", "M12RE", "M13RE", "M14LE", "M15LE"])
+        self.assertTrue(0.05 < expected["M11LE"]["fraction"] < 0.95, expected["M11LE"])
+
+        self.run_tool("sfs.new_sfs_cover", "-d", south, "-p", POLYGON, "-t", "all", "-o", "all.csv")
+        found = gp.pd.read_csv(self.lbl.parent / "all.csv").set_index("PRODUCT_ID")
+        self.assertEqual(sorted(found.index), sorted(expected))
+        for pid, want in expected.items():
+            self.assertAlmostEqual(found.loc[pid, "fraction_area"], want["fraction"], delta=1e-6, msg=pid)
+            self.assertLess(angle_error(found.loc[pid, "ROI_SUB_SOLAR_GROUND_AZIMUTH"], want["azimuth"]), 1e-5, pid)
+
+        limits = {"incidence": 86.0, "emission": 20.0, "resolution": 5.0, "slew": 10.0}
+        min_fraction = 0.9
+        options = ["--max-incidence", "86", "--max-emission", "20", "--max-resolution", "5", "--max-slew", "10", "--min-area-fraction", "0.9"]
+        stdout = self.run_tool("sfs.new_sfs_cover", "-d", south, "-p", POLYGON, "-t", "filtered", "--output-products", "products.txt", *options)
+        fails = {pid: {name for name, limit in limits.items() if want[name] > limit} | ({"fraction"} if want["fraction"] < min_fraction else set())
+                 for pid, want in expected.items()}
+        for option, name in (("--max-incidence 86.0", "incidence"), ("--max-emission 20.0", "emission"), ("--max-resolution 5.0", "resolution"),
+                             ("--max-slew 10.0", "slew"), ("--min-area-fraction 0.9", "fraction")):
+            self.assertIn(f"{option} drops {sum(name in _ for _ in fails.values())} of the {len(expected)} images", stdout)
+        kept = sorted(pid for pid, failed in fails.items() if not failed)
+        self.assertEqual(kept, ["M10LE"])
+        self.assertEqual((self.lbl.parent / "products.txt").read_text(), "".join(f"{_}\n" for _ in kept))
 
     def test_images_without_a_center_get_no_azimuth(self):
         # cumindex writes 999.99 where an image has no center
