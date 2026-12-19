@@ -434,6 +434,8 @@ class TestCumulativeIndex(unittest.TestCase):
                 source = gp.read_file(self.lbl.parent / db)
                 updated = gp.read_file(self.lbl.parent / f"updated-{db}.gpkg")
                 self.assertEqual(sorted(updated.PRODUCT_ID), ["M1LE", "M3RE"])
+                # the input's columns, each once
+                self.assertEqual(sorted(updated.columns), sorted(source.columns))
                 for pid, footprint in moved.items():
                     old, new = source[source.PRODUCT_ID == pid].iloc[0], updated[updated.PRODUCT_ID == pid].iloc[0]
                     self.assertTrue(new.geometry.equals_exact(footprint, 1e-6), pid)

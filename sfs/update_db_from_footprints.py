@@ -38,7 +38,8 @@ def run(
     """)
     # perform the join; drop the feature IDs that ST_READ gives (fid
     # for a GeoPackage, OGC_FID for GeoJSON), which GDAL refuses to
-    # write beside the new ones
+    # write beside the new ones; only df's columns are kept, so that
+    # the product ID appears once
     con.sql(
     f"""
     CREATE TEMP TABLE 
@@ -50,13 +51,13 @@ def run(
     CREATE TEMP TABLE 
         merged 
     AS SELECT 
-        COLUMNS(lambda c: c NOT IN ('geom', 'fid', 'OGC_FID')), 
+        d.*, 
         ov.geom 
     FROM 
-        df 
+        (SELECT COLUMNS(lambda c: c NOT IN ('geom', 'fid', 'OGC_FID')) FROM df) d 
     JOIN 
         ov 
-    ON df.PRODUCT_ID == ov.PRODUCT_ID; 
+    ON d.PRODUCT_ID == ov.PRODUCT_ID; 
     COPY 
         merged 
     TO 
