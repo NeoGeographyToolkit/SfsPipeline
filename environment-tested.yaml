@@ -21,7 +21,6 @@ dependencies:
   - matplotlib-base=3.11.2
   - numpy=2.5.5
   - pvl=1.3.2
-  - polars=2.2.0
   - pystac=1.16.1
   - pip=26.3
   - pyarrow=26.0.1

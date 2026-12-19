@@ -3,7 +3,7 @@ import fire
 import duckdb
 import numpy as np
 import pvl
-import polars as pl
+import pyarrow as pa
 from .ground_azimuth import ground_azimuth_numpy as ground_azimuth
 
 def run(lbl_path: str = 'CUMINDEX.LBL', out_dir: str | None = None):
@@ -92,27 +92,32 @@ def run(lbl_path: str = 'CUMINDEX.LBL', out_dir: str | None = None):
     # Grab the columns we need from the current database
     # Note this is not the SUB_SOLAR_GROUND_AZIMUHTH to use really, we compute a ROI_SSGA later
     # only these columns go through memory, the rowid joins the result back to the table
-    df = con.sql("""
+    columns = con.execute("""
         SELECT 
             rowid AS row_id, CENTER_LATITUDE, CENTER_LONGITUDE, SUB_SOLAR_LATITUDE, SUB_SOLAR_LONGITUDE, SUB_SPACECRAFT_LATITUDE, SUB_SPACECRAFT_LONGITUDE 
         FROM cleaned
-    """).pl()
+    """).fetchnumpy()
+    # a missing coordinate becomes NaN, and so gets no azimuth below
+    coords = {name: np.ma.filled(np.ma.asarray(values, dtype=float), np.nan) for name, values in columns.items() if name != "row_id"}
     # in slices, because the intermediate arrays in ground_azimuth take
     # several times the memory of its result. An image without a valid
     # center or point (cumindex writes 999.99 where it has none) gets no
     # azimuth: NaN, which becomes a missing value
-    def azimuth(part: pl.DataFrame, point: str) -> pl.Series:
-        lats = [part[f"{_}_LATITUDE"].to_numpy() for _ in ("CENTER", point)]
-        lons = [part[f"{_}_LONGITUDE"].to_numpy() for _ in ("CENTER", point)]
-        valid = np.logical_and.reduce([np.abs(_) <= 90.0 for _ in lats] + [np.abs(_) <= 180.0 for _ in lons])
-        with np.errstate(all="ignore"):
-            values = ground_azimuth(lats[0], lons[0], lats[1], lons[1])
-        return pl.Series(f"{point}_GROUND_AZIMUTH", np.where(valid, values, np.nan), nan_to_null=True)
-    ground_azimuths = pl.concat([
-        part.select('row_id', *[azimuth(part, point) for point in ('SUB_SOLAR', 'SUB_SPACECRAFT')])
-        for part in df.iter_slices(250_000)
-    ])
-    del df
+    azimuths = {}
+    for point in ("SUB_SOLAR", "SUB_SPACECRAFT"):
+        result = np.empty(len(columns["row_id"]))
+        for start in range(0, len(result), 250_000):
+            part = slice(start, start + 250_000)
+            lats = [coords[f"{_}_LATITUDE"][part] for _ in ("CENTER", point)]
+            lons = [coords[f"{_}_LONGITUDE"][part] for _ in ("CENTER", point)]
+            valid = np.logical_and.reduce([np.abs(_) <= 90.0 for _ in lats] + [np.abs(_) <= 180.0 for _ in lons])
+            with np.errstate(all="ignore"):
+                values = ground_azimuth(lats[0], lons[0], lats[1], lons[1])
+            result[part] = np.where(valid, values, np.nan)
+        azimuths[f"{point}_GROUND_AZIMUTH"] = pa.array(result, from_pandas=True)
+    # DuckDB reads this table by its variable name in the query below
+    ground_azimuths = pa.table({"row_id": np.ma.getdata(columns["row_id"]), **azimuths})
+    del columns, coords, azimuths
     print('computed ground azimuth columns and made new table')
 
     # Add the WKT column, construct in CCW order from Lower Right so LR, UR, UL, LL, LR

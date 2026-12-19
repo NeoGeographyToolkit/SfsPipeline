@@ -28,7 +28,6 @@ dependencies = [
     "fiona",
     "pyproj",
     "geopandas",
-    "polars",
     "fire",
     "shapely",
     "numpy",
