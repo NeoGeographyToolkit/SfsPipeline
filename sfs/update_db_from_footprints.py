@@ -23,6 +23,9 @@ def run(
     con.sql('SET memory_limit = "4GB";')
     con.install_extension("spatial")
     con.load_extension("spatial")
+    # DuckDB 2 refuses to write the GeoPackage with an SRS unless this
+    # is set, true keeps longitude first
+    con.execute("SET geometry_always_xy = true")
     # load the geojson
     con.sql(f"""
     CREATE TEMP TABLE 
