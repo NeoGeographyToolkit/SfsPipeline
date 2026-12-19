@@ -1,6 +1,6 @@
-"""Tests of make-index, check-index, and sfs-cover on a tiny made-up
-cumindex, fetched from a local web server. Run in the SfsPipeline
-environment, from the top folder of the repository, with:
+"""Tests of make-index, check-index, sfs-cover, and update-db on a tiny
+made-up cumindex, fetched from a local web server. Run in the
+SfsPipeline environment, from the top folder of the repository, with:
 
     python -m unittest discover tests
 """
@@ -20,6 +20,8 @@ from functools import partial
 from pathlib import Path
 
 import duckdb
+import geopandas as gp
+from shapely.affinity import translate
 
 from sfs.cumulative_index_archive import EDR_FOLDER, check, fetch_cumindex
 from sfs.utils import get_embedded_provenance
@@ -264,6 +266,35 @@ class TestCumulativeIndex(unittest.TestCase):
         self.call(fetch_cumindex, self.lbl, self.url)
         self.assertEqual(self.tab.read_bytes(), self.served.read_bytes())
         self.assertEqual(sorted(_.name for _ in self.lbl.parent.iterdir()), ["CUMINDEX.LBL", "CUMINDEX.TAB"])
+
+    def test_update_db_replaces_the_footprints_of_sfs_cover_output(self):
+        out = self.lbl.parent / "out"
+        self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)
+        south = str(out / "lroc_cumulative_south_polar.parquet")
+        self.run_tool("sfs.new_sfs_cover", "-d", south, "-p", POLYGON, "-t", "test", "-g", "cover.gpkg")
+        cover = gp.read_file(self.lbl.parent / "cover.gpkg")
+        # new footprints for two of the three images, each its old
+        # one moved 100 m east, named the way that map-projected
+        # images are
+        moved = {pid: translate(cover.geometry[cover.PRODUCT_ID == pid].iloc[0], 100, 0) for pid in ("M1LE", "M3RE")}
+        footprints = gp.GeoDataFrame({"location": ["/maps/M1LE.map.tif", "M3RE.cub"]}, geometry=list(moved.values()), crs=cover.crs)
+        footprints.to_file(self.lbl.parent / "footprints.geojson", driver="GeoJSON")
+        # a GeoPackage, whose reads give a fid column, and a GeoJSON
+        # file, whose reads give none
+        cover.to_file(self.lbl.parent / "cover.geojson", driver="GeoJSON")
+        for db in ("cover.gpkg", "cover.geojson"):
+            with self.subTest(db=db):
+                self.run_tool("sfs.update_db_from_footprints", db, f"updated-{db}.gpkg", "footprints.geojson")
+                source = gp.read_file(self.lbl.parent / db)
+                updated = gp.read_file(self.lbl.parent / f"updated-{db}.gpkg")
+                self.assertEqual(sorted(updated.PRODUCT_ID), ["M1LE", "M3RE"])
+                for pid, footprint in moved.items():
+                    old, new = source[source.PRODUCT_ID == pid].iloc[0], updated[updated.PRODUCT_ID == pid].iloc[0]
+                    self.assertTrue(new.geometry.equals_exact(footprint, 1e-6), pid)
+                    # GeoJSON reads give the bbox struct as a dict, the
+                    # GeoPackage that DuckDB writes holds it as text
+                    columns = source.columns.drop(["geometry"] + (["geometry_bbox"] if db.endswith(".geojson") else []))
+                    self.assertEqual(old[columns].to_dict(), new[columns].to_dict())
 
 
 if __name__ == "__main__":

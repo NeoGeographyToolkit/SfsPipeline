@@ -36,7 +36,9 @@ def run(
     FROM 
             ST_READ("{footprint_geojson_collection}") O; 
     """)
-    # perform the join
+    # perform the join; drop the feature IDs that ST_READ gives (fid
+    # for a GeoPackage, OGC_FID for GeoJSON), which GDAL refuses to
+    # write beside the new ones
     con.sql(
     f"""
     CREATE TEMP TABLE 
@@ -48,7 +50,7 @@ def run(
     CREATE TEMP TABLE 
         merged 
     AS SELECT 
-        * EXCLUDE (geom), 
+        COLUMNS(lambda c: c NOT IN ('geom', 'fid', 'OGC_FID')), 
         ov.geom 
     FROM 
         df 
