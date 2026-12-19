@@ -356,6 +356,19 @@ class TestCumulativeIndex(unittest.TestCase):
         self.assertIn('"volume":"LROLRC_0002A"', get_embedded_provenance(str(south)))
         self.assertEqual(sorted(_.name for _ in self.lbl.parent.iterdir()), ["CUMINDEX.LBL", "CUMINDEX.TAB", "out"])
 
+    def test_update_downloads_nothing_when_the_parquet_files_are_current(self):
+        out = self.lbl.parent / "out"
+        update = ["sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--update", "--archive", self.url]
+        self.run_tool(*update)
+        # the cumindex deleted to save space, as the Parquet files do
+        # not need it
+        self.tab.unlink()
+        self.lbl.unlink()
+        self.handler.ranges = True
+        self.assertIn("nothing to build", self.run_tool(*update))
+        self.assertEqual(self.handler.requested, [])
+        self.assertFalse(self.tab.exists())
+
     def test_check_exits_with_0_when_current_1_when_stale_and_2_on_an_error(self):
         out = self.lbl.parent / "out"
         self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)

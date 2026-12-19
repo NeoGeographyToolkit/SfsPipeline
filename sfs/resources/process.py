@@ -12,7 +12,7 @@ import time
 import fire
 import pvl
 import sh
-from sfs.cumulative_index_archive import ARCHIVE, BUILD_FOLDER_PREFIX, fetch_cumindex, leftover_build_folders, read_provenance
+from sfs.cumulative_index_archive import ARCHIVE, BUILD_FOLDER_PREFIX, fetch_cumindex, fetch_label, leftover_build_folders, newest_volume, read_provenance
 
 # Get the directory of the current file
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -85,10 +85,12 @@ def _age(folder: Path) -> str:
 PARQUET_FILES = ("lroc_cumulative.parquet", "lroc_cumulative_north_polar.parquet", "lroc_cumulative_south_polar.parquet")
 
 
-def _built_from(out: Path, lbl: Path) -> bool:
-  """Say whether all Parquet files in out were built from the table that lbl describes"""
-  md5 = pvl.load(lbl)["MD5_CHECKSUM"]
-  return all((out / _).is_file() and read_provenance(out / _).get("md5sum") == md5 for _ in PARQUET_FILES)
+def _built_from_newest(out: Path, archive: str) -> bool:
+  """Say whether the Parquet files in out are from the newest cumindex"""
+  if not all((out / _).is_file() for _ in PARQUET_FILES):
+    return False
+  md5 = pvl.loads(fetch_label(newest_volume(archive), archive))["MD5_CHECKSUM"]
+  return all(read_provenance(out / _).get("md5sum") == md5 for _ in PARQUET_FILES)
 
 
 def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool = False, archive: str = ARCHIVE, clean: bool = False, update: bool = False):
@@ -100,7 +102,9 @@ def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool 
       fetch: download the label and the table from the archive if they are missing.
       archive: address of the PDS archive.
       clean: first remove the build folders that a stopped make-index left in the output folder.
-      update: download the newest label and table when the ones here are missing or older, and build only when the Parquet files are not built from them.
+      update: build only when the Parquet files are not built from
+          the newest cumindex, after downloading it unless the label and
+          table here are that one.
   """
   lbl = Path(lbl_path).expanduser()
   tab = lbl.with_suffix(".TAB")
@@ -113,11 +117,13 @@ def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool 
   for folder in leftovers:
     shutil.rmtree(folder)
     print(f"removed {folder}")
+  # current Parquet files need no download, also where the table was
+  # deleted to save space
+  if update and _built_from_newest(out, archive):
+    print(f"The Parquet files in {out} are built from the newest cumindex, nothing to build")
+    return
   if fetch or update:
     fetch_cumindex(lbl, archive, update)
-  if update and _built_from(out, lbl):
-    print(f"The Parquet files in {out} are built from {lbl}, nothing to build")
-    return
   print("Gathering Provenance...")
   # gather provenance info
   provenance = sh.Command("provenance")(str(tab)).rstrip() if tab.is_file() else sh.Command("provenance")().rstrip()
