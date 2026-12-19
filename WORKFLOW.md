@@ -122,7 +122,7 @@ This downloads the newest cumindex (3.9 GB) from the PDS, resuming an interrupte
 download when it is run again, and writes three Parquet files beside it (or to
 `--out_dir`): global, north polar, and south polar. On a workstation, the build takes
 about 1.5 minutes, 3 GB of memory, and 8 GB of temporary disk space, in a hidden
-folder that it removes even when stopped. Only a hard stop (`kill -9`, or a crash)
+folder that it removes even when stopped. Only a hard stop (`kill -9`, Ctrl-\, or a crash)
 leaves that folder; `make-index` then stops at it and says how to remove it. Then
 select the images that touch the ROI, here the extent of the reference DEM in
 section 1:

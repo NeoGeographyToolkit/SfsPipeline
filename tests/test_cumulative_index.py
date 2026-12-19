@@ -3,6 +3,12 @@ made-up cumindex, fetched from a local web server. Run in the
 SfsPipeline environment, from the top folder of the repository, with:
 
     python -m unittest discover tests
+
+unittest does not collect the plain test functions of
+tests/test_ground_azimuth.py; run that file with pytest, or as a
+script:
+
+    python tests/test_ground_azimuth.py
 """
 import contextlib
 import hashlib
