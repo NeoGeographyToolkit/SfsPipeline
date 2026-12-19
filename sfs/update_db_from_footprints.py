@@ -23,6 +23,9 @@ def run(
     con.sql('SET memory_limit = "4GB";')
     con.install_extension("spatial")
     con.load_extension("spatial")
+    # DuckDB 2 refuses to write the GeoPackage with an SRS unless this
+    # is set, true keeps longitude first
+    con.execute("SET geometry_always_xy = true")
     # load the geojson
     con.sql(f"""
     CREATE TEMP TABLE 
@@ -33,7 +36,10 @@ def run(
     FROM 
             ST_READ("{footprint_geojson_collection}") O; 
     """)
-    # perform the join
+    # perform the join; drop the feature IDs that ST_READ gives (fid
+    # for a GeoPackage, OGC_FID for GeoJSON), which GDAL refuses to
+    # write beside the new ones; only df's columns are kept, so that
+    # the product ID appears once
     con.sql(
     f"""
     CREATE TEMP TABLE 
@@ -45,13 +51,13 @@ def run(
     CREATE TEMP TABLE 
         merged 
     AS SELECT 
-        * EXCLUDE (geom), 
+        d.*, 
         ov.geom 
     FROM 
-        df 
+        (SELECT COLUMNS(lambda c: c NOT IN ('geom', 'fid', 'OGC_FID')) FROM df) d 
     JOIN 
         ov 
-    ON df.PRODUCT_ID == ov.PRODUCT_ID; 
+    ON d.PRODUCT_ID == ov.PRODUCT_ID; 
     COPY 
         merged 
     TO 

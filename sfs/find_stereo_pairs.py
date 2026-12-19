@@ -336,6 +336,9 @@ def main():
     con.sql('SET memory_limit = "4GB";')
     con.install_extension("spatial")
     con.load_extension("spatial")
+    # DuckDB 2 refuses to write the GeoPackage with an SRS unless this
+    # is set, true keeps longitude first
+    con.execute("SET geometry_always_xy = true")
     # register functions
     con.create_function("incidence_quality", incidence_quality)
     con.create_function("emission_quality", emission_quality)

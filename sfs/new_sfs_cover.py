@@ -18,6 +18,7 @@ photometric information, and displays plots."""
 
 import argparse
 import textwrap as tw
+from pathlib import Path
 
 import fiona
 import duckdb
@@ -33,9 +34,35 @@ from .proj_utils import make_stereographic_moon_projection, moon_crs_ge
 from .ground_azimuth import ground_azimuth_scalar as ground_azimuth
 from .utils import get_embedded_provenance
 
+# FILE_SPECIFICATION_NAME in cumindex is the path of an image below
+# this address
+IMG_ARCHIVE = "https://pds.lroc.im-ldi.com/data/"
+
+# The filter options, each with the SQL condition that an image must meet to be kept
+FILTERS = {
+    "max_incidence": "INCIDENCE_ANGLE <= {}",
+    "max_emission": "EMISSION_ANGLE <= {}",
+    "max_resolution": "RESOLUTION <= {}",
+    "max_slew": "ABS(SLEW_ANGLE) <= {}",
+    "min_area_fraction": "fraction_area >= {}",
+}
 
 
-def _perform_geo_selection_sql(con, wkt_geometry: str, centroid_longitude: float, centroid_latitude: float):
+def _apply_filters(con, filters: dict[str, float]):
+    """Delete the rows of temp_intersection that fail a filter, and print how many each filter drops"""
+    conditions = {f"--{name.replace('_', '-')} {value}": FILTERS[name].format(value) for name, value in filters.items()}
+    total = con.execute("SELECT COUNT(*) FROM temp_intersection").fetchone()[0]
+    for option, condition in conditions.items():
+        dropped = con.execute(f"SELECT COUNT(*) FROM temp_intersection WHERE ({condition}) IS NOT TRUE").fetchone()[0]
+        print(f"{option} drops {dropped} of the {total} images that intersect the polygon")
+    for condition in conditions.values():
+        con.execute(f"DELETE FROM temp_intersection WHERE ({condition}) IS NOT TRUE")
+    if len(conditions) > 1:
+        kept = con.execute("SELECT COUNT(*) FROM temp_intersection").fetchone()[0]
+        print(f"The filters together drop {total - kept} (an image can fail several)")
+
+
+def _perform_geo_selection_sql(con, wkt_geometry: str, centroid_longitude: float, centroid_latitude: float, filters: dict[str, float]):
     """
     Perform the actual geospatial query operation using duckdb
 
@@ -58,8 +85,9 @@ def _perform_geo_selection_sql(con, wkt_geometry: str, centroid_longitude: float
     CROSS JOIN 
         temp_query_geom AS q
     WHERE 
-        ST_Intersects(a.geometry, q.geom) AND a.INCIDENCE_ANGLE < 95 AND RESOLUTION::float <= 5.0 AND EMISSION_ANGLE::float <= 20.0 AND SLEW_ANGLE <=10.0;
+        ST_Intersects(a.geometry, q.geom);
     """)
+    _apply_filters(con, filters)
     # Final step: Query the final results sorted by ROI_SUB_SOLAR_GROUND_AZIMUTH, ST_Hilbert(geometry), INCIDENCE_ANGLE and fraction_area.
     # TODO this doesn't go quite as far as I'd want to order the results such that more likely than not nearby rows overlap
     # but it seems to do enough such 
@@ -80,14 +108,12 @@ def _perform_geo_selection_sql(con, wkt_geometry: str, centroid_longitude: float
             false
         ) AS intersects_prior,
     FROM numbered_ordered
-    WHERE
-        fraction_area > .0025 -- exclude images that don't contribute enough to the coverage as they won't bundle adjust well
     ORDER BY orderid;
     """)
     pass
 
 
-def perform_geo_selection_duckdb(df_src_path: str, wkt_geometry: str, df_query: gp.GeoDataFrame)-> gp.GeoDataFrame:
+def perform_geo_selection_duckdb(df_src_path: str, wkt_geometry: str, df_query: gp.GeoDataFrame, filters: dict[str, float])-> gp.GeoDataFrame:
     # get the wkt geometry centroid
     centroid = df_query.centroid.to_crs(moon_crs_ge).iloc[0]
     # Connect to DuckDB
@@ -105,9 +131,9 @@ def perform_geo_selection_duckdb(df_src_path: str, wkt_geometry: str, df_query: 
         con.sql("CREATE INDEX my_idx ON df_src USING RTREE (geometry)")
         print('Created Spatial Index')
         # perform the actual work
-        _perform_geo_selection_sql(con, wkt_geometry, centroid.x, centroid.y)
+        _perform_geo_selection_sql(con, wkt_geometry, centroid.x, centroid.y, filters)
         # convert back to geodataframe
-        result_df = con.execute("SELECT * from temp_final").df()
+        result_df = con.sql("SELECT * from temp_final").df()
         # print summary of overlaps
         # get info about consecutive intersections, TODO not sure how right this is but at first glance seems okay
         streak_df= con.sql("""
@@ -165,7 +191,7 @@ def plot_illumination_coverage(df_results: gp.GeoDataFrame, query: gp.GeoDataFra
     cmap = matplotlib.colormaps['plasma_r']
     # define the bins
     bins = np.arange(np.floor(min(df_results['INCIDENCE_ANGLE'])),np.ceil(max(df_results['INCIDENCE_ANGLE'])))
-    if len(bins) == 1:
+    if len(bins) <= 1:
         # we had too little data for the bins so split it
         bins = np.linspace(np.floor(min(df_results['INCIDENCE_ANGLE'])),np.ceil(max(df_results['INCIDENCE_ANGLE'])), num=10)
     norm = matplotlib.colors.BoundaryNorm(bins, len(bins))
@@ -180,6 +206,9 @@ def plot_illumination_coverage(df_results: gp.GeoDataFrame, query: gp.GeoDataFra
         bin_range = (bins[i-1], bins[i])
         label = f"{bin_range[0]} <= i < {bin_range[1]}"
         data_indices = bin_indices == i
+        # stem fails on an empty bin
+        if not data_indices.any():
+            continue
         # now plot
         stem = ax.stem(
             np.radians(df_results['ROI_SUB_SOLAR_GROUND_AZIMUTH'].iloc[data_indices]), 
@@ -214,7 +243,7 @@ def plot_illumination_coverage(df_results: gp.GeoDataFrame, query: gp.GeoDataFra
             ha="center",
             fontsize="xx-small"
         )
-    plt.figtext(0.01, 0.05, provenance, fontsize="small")
+    plt.figtext(0.01, 0.05, provenance, fontsize="x-small")
     plt.figtext(0.01, 0.85, tw.fill(
         f"Each line represents 1 of {df_results.shape[0]} LROC images.",
         width=30
@@ -236,6 +265,13 @@ def plot_illumination_coverage(df_results: gp.GeoDataFrame, query: gp.GeoDataFra
         width=25
     ))
     return ax
+
+def write_list(path: str, values: list[str]):
+    """Write one value per line, as bin/query_lro.py does"""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text("".join(f"{_}\n" for _ in values))
+    print(f"Wrote {len(values)} lines to {path}")
+
 
 def arg_parser():
     parser = argparse.ArgumentParser(
@@ -275,6 +311,36 @@ def arg_parser():
         default="sfs_cover.csv",
         help="Name of the CSV file to write information out to. "
              "Default: %(default)s"
+    )
+    parser.add_argument(
+        "--output-products",
+        help="Output file for product IDs (feeds into prepare_lro_nac.py / lists)."
+    )
+    parser.add_argument(
+        "--output-urls",
+        help="Output file for direct .IMG download URLs (feeds into download_all.sh)."
+    )
+    parser.add_argument(
+        "--max-incidence", type=float,
+        help="Maximum solar incidence angle in degrees. Default: no filter."
+    )
+    parser.add_argument(
+        "--max-emission", type=float,
+        help="Maximum emission angle in degrees. Default: no filter."
+    )
+    parser.add_argument(
+        "--max-resolution", type=float,
+        help="Maximum ground resolution in meters/pixel. Default: no filter."
+    )
+    parser.add_argument(
+        "--max-slew", type=float,
+        help="Maximum slew angle off nadir in degrees, to either side. "
+             "Default: no filter."
+    )
+    parser.add_argument(
+        "--min-area-fraction", type=float,
+        help="Minimum fraction of the polygon's area that an image must "
+             "cover, such as 0.0025. Default: no filter."
     )
     parser.add_argument(
         "-p", "--polygon",
@@ -327,7 +393,8 @@ def main():
         embedded_provenance = get_embedded_provenance(args.db_path)
         # perform query for downselection and prepare output geodataframe
         # TODO refactor below to avoid use of pandas at all, see find_stereo_pairs.py
-        df_results = perform_geo_selection_duckdb(args.db_path, wkt_polygon, df_query)
+        filters = {name: getattr(args, name) for name in FILTERS if getattr(args, name) is not None}
+        df_results = perform_geo_selection_duckdb(args.db_path, wkt_polygon, df_query, filters)
         # convert back to geodataframe
         df_results['geometry'] = gp.GeoSeries.from_wkt(df_results['geometry'])
         df_results = gp.GeoDataFrame(df_results, crs=df.crs)
@@ -343,12 +410,20 @@ def main():
                 "RESOLUTION"
             )
         )
+        # write out the lists that the download and the ingest read
+        df_sorted = df_results.sort_values("PRODUCT_ID")
+        if args.output_products:
+            write_list(args.output_products, df_sorted["PRODUCT_ID"].tolist())
+        if args.output_urls:
+            write_list(args.output_urls, (IMG_ARCHIVE + df_sorted["FILE_SPECIFICATION_NAME"]).tolist())
         # write out gpkg if requested TODO: replace with duckdb line
         if args.gpkg:
             df_results.to_file(args.gpkg, driver="GPKG")
-        with fiona.open(args.gpkg, "a") as dst: #TODO: replace with duckdb line
-            dst.update_tag_item('PROVENANCE', embedded_provenance or "None")
-        # plot results after writing out to disk
+            with fiona.open(args.gpkg, "a") as dst: #TODO: replace with duckdb line
+                dst.update_tag_item('PROVENANCE', embedded_provenance or "None")
+        # plot results after writing out to disk, if there are any
+        if df_results.empty:
+            return
         plot_footprints(df_results, df_query, title, provenance=embedded_provenance or "None", use_stereographic=True)
         plt.savefig(f'map_{title}.png', dpi=150)
         plt.show()

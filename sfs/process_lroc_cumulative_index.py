@@ -1,17 +1,21 @@
 from pathlib import Path
 import fire
 import duckdb
+import numpy as np
 import pvl
-import polars as pl
+import pyarrow as pa
 from .ground_azimuth import ground_azimuth_numpy as ground_azimuth
 
-def run(lbl_path: str = 'CUMINDEX.LBL'):
+def run(lbl_path: str = 'CUMINDEX.LBL', out_dir: str | None = None):
+    """Write lroc_cumulative_index_all.fgb to out_dir (default: the label's folder) from the label and its .TAB"""
     lbl_path: Path = Path(lbl_path).expanduser()
     db_path: Path = lbl_path.with_suffix('.TAB')
+    out_dir: Path = lbl_path.parent if out_dir is None else Path(str(out_dir)).expanduser()
     if not lbl_path.exists():
         raise FileNotFoundError(f"Cumulative index label not found: {lbl_path}")
     if not db_path.exists():
         raise FileNotFoundError(f"Cumulative index table not found: {db_path}")
+    out_dir.mkdir(parents=True, exist_ok=True)
     ## load label and parse manually with pvl
     lbl = pvl.load(Path(lbl_path).expanduser())
     index = lbl['INDEX_TABLE']
@@ -21,10 +25,14 @@ def run(lbl_path: str = 'CUMINDEX.LBL'):
     names = [c[1]['NAME'] for c in columns]
 
     print("Read metadata from cumulative label")
-    # Connect to DuckDB
-    con = duckdb.connect(config = {'threads': 4})
+    # Connect to DuckDB. Past the memory limit, it spills to
+    # temp_directory, so the build stays under 4 GB, even for a cumindex
+    # twice as large as in 2026
+    con = duckdb.connect(config = {'threads': 4, 'memory_limit': '2GB', 'temp_directory': str(out_dir / 'duckdb_spill')})
     con.install_extension("spatial")
     con.load_extension("spatial")
+    # DuckDB 2 refuses to write FlatGeobuf with an SRS unless this is set, true keeps longitude first
+    con.execute("SET geometry_always_xy = true")
 
     # Load the CSV without a header
     con.execute(f"""
@@ -83,28 +91,33 @@ def run(lbl_path: str = 'CUMINDEX.LBL'):
     ### compute SubSpacecraft Ground Azimuth and SupSolar Ground Azimuth
     # Grab the columns we need from the current database
     # Note this is not the SUB_SOLAR_GROUND_AZIMUHTH to use really, we compute a ROI_SSGA later
-    # TODO I don't like this SELECT here, but this is much less lines of code than making intermediate tables and inserting new columns and such
-    df = con.execute("""SELECT * FROM cleaned""").pl()
-    df_cleaned_with_ground_azimuths = df.with_columns(
-        pl.Series(
-            "SUB_SOLAR_GROUND_AZIMUTH", 
-            ground_azimuth(
-                    df['CENTER_LATITUDE'].to_numpy(), 
-                    df['CENTER_LONGITUDE'].to_numpy(), 
-                    df['SUB_SOLAR_LATITUDE'].to_numpy(), 
-                    df['SUB_SOLAR_LONGITUDE'].to_numpy()
-                )
-            ),
-        pl.Series(
-            "SUB_SPACECRAFT_GROUND_AZIMUTH", 
-            ground_azimuth(
-                    df['CENTER_LATITUDE'].to_numpy(), 
-                    df['CENTER_LONGITUDE'].to_numpy(), 
-                    df['SUB_SPACECRAFT_LATITUDE'].to_numpy(), 
-                    df['SUB_SPACECRAFT_LONGITUDE'].to_numpy()
-                )
-            )
-    )
+    # only these columns go through memory, the rowid joins the result back to the table
+    columns = con.execute("""
+        SELECT 
+            rowid AS row_id, CENTER_LATITUDE, CENTER_LONGITUDE, SUB_SOLAR_LATITUDE, SUB_SOLAR_LONGITUDE, SUB_SPACECRAFT_LATITUDE, SUB_SPACECRAFT_LONGITUDE 
+        FROM cleaned
+    """).fetchnumpy()
+    # a missing coordinate becomes NaN, and so gets no azimuth below
+    coords = {name: np.ma.filled(np.ma.asarray(values, dtype=float), np.nan) for name, values in columns.items() if name != "row_id"}
+    # in slices, because the intermediate arrays in ground_azimuth take
+    # several times the memory of its result. An image without a valid
+    # center or point (cumindex writes 999.99 where it has none) gets no
+    # azimuth: NaN, which becomes a missing value
+    azimuths = {}
+    for point in ("SUB_SOLAR", "SUB_SPACECRAFT"):
+        result = np.empty(len(columns["row_id"]))
+        for start in range(0, len(result), 250_000):
+            part = slice(start, start + 250_000)
+            lats = [coords[f"{_}_LATITUDE"][part] for _ in ("CENTER", point)]
+            lons = [coords[f"{_}_LONGITUDE"][part] for _ in ("CENTER", point)]
+            valid = np.logical_and.reduce([np.abs(_) <= 90.0 for _ in lats] + [np.abs(_) <= 180.0 for _ in lons])
+            with np.errstate(all="ignore"):
+                values = ground_azimuth(lats[0], lons[0], lats[1], lons[1])
+            result[part] = np.where(valid, values, np.nan)
+        azimuths[f"{point}_GROUND_AZIMUTH"] = pa.array(result, from_pandas=True)
+    # DuckDB reads this table by its variable name in the query below
+    ground_azimuths = pa.table({"row_id": np.ma.getdata(columns["row_id"]), **azimuths})
+    del columns, coords, azimuths
     print('computed ground azimuth columns and made new table')
 
     # Add the WKT column, construct in CCW order from Lower Right so LR, UR, UL, LL, LR
@@ -122,7 +135,7 @@ def run(lbl_path: str = 'CUMINDEX.LBL'):
                 LOWER_LEFT_LONGITUDE  || ' ' || LOWER_LEFT_LATITUDE   || ', ' ||
                 LOWER_RIGHT_LONGITUDE || ' ' || LOWER_RIGHT_LATITUDE  || '))'
             ) AS GEOMETRY
-        FROM df_cleaned_with_ground_azimuths
+        FROM cleaned JOIN ground_azimuths ON cleaned.rowid = ground_azimuths.row_id
     """)
 
     print('created lroc spatial table, starting to apply hilbert order', flush=True)
@@ -143,8 +156,8 @@ def run(lbl_path: str = 'CUMINDEX.LBL'):
 
     # write the table to a geoparquet 
     # TODO look at other useful options in https://gdal.org/en/stable/drivers/vector/parquet.html
-    con.execute("""
-        COPY lrocnac_all_ordered TO '/tmp/lroc_cumulative_index_all.fgb'         
+    con.execute(f"""
+        COPY lrocnac_all_ordered TO '{out_dir / "lroc_cumulative_index_all.fgb"}'         
         WITH (FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'IAU_2015:30100');
     """)
 
