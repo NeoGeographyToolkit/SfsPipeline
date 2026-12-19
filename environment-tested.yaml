@@ -1,5 +1,9 @@
 # The exact versions with which make-index, check-index, sfs-cover, and find-stereo were tested (Linux, 2026-12-15).
-# DuckDB 2.0.1 (python-duckdb) passed the same tests.
+# DuckDB 2.0.1 (python-duckdb) passed the same tests, and so did update-db
+# on both versions (2026-12-18).
+# On a CPU without AVX2, such as the NAS front end pfe22 (Xeon E5-2670),
+# conda-forge's python-duckdb 2.0.1 dies at import with "Illegal
+# instruction"; keep python-duckdb 1.5.6 there, as below.
 # environment.yaml asks only for what is needed. If a newer version of a package breaks something, use:
 #   conda env create -n SfsPipeline -f environment-tested.yaml
 name: SfsPipeline

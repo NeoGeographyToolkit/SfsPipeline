@@ -123,7 +123,10 @@ download when it is run again, and writes three Parquet files beside it (or to
 `--out_dir`): global, north polar, and south polar. On a workstation, the build takes
 about 1.5 minutes, 3 GB of memory, and 8 GB of temporary disk space, in a hidden
 folder that it removes even when stopped. Only a hard stop (`kill -9`, Ctrl-\, or a crash)
-leaves that folder; `make-index` then stops at it and says how to remove it. Then
+leaves that folder; `make-index` then stops at it and says how to remove it. On a
+CPU without AVX2, such as the NAS front end pfe22, conda-forge's DuckDB 2.0.1 dies
+with "Illegal instruction" when it is imported; there, install `python-duckdb=1.5.6`.
+On pfe22, with 2 cores, the build took 12 minutes and 3 GB of memory. Then
 select the images that touch the ROI, here the extent of the reference DEM in
 section 1:
 
