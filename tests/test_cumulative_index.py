@@ -378,6 +378,10 @@ class TestCumulativeIndex(unittest.TestCase):
         add_volume(self.archive, "LROLRC_0002A")
         self.assertTrue(self.run_tool(*check_index, status=1).startswith("stale"))
         self.assertIn("Error:", self.run_tool("sfs.cumulative_index_archive", south, "--archive", f"{self.url}/missing", status=2))
+        # a Parquet file that make-index did not write
+        plain = self.lbl.parent / "plain.parquet"
+        duckdb.sql(f"COPY (SELECT 1 AS a) TO '{plain}' (FORMAT parquet)")
+        self.assertIn("no provenance from make-index", self.run_tool("sfs.cumulative_index_archive", str(plain), "--archive", self.url, status=2))
 
     def test_fetch_replaces_a_table_without_its_label_and_old_partial_tables(self):
         # an older table, whose label was deleted, and a partial table of a volume that is not the newest

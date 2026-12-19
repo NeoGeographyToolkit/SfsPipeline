@@ -147,8 +147,13 @@ def check(parquet_path: str, archive: str = ARCHIVE) -> bool:
 
     Returns:
         Whether the file is current.
+
+    Raises:
+        ValueError: if the file holds no provenance from make-index.
     """
     provenance = read_provenance(parquet_path)
+    if "md5sum" not in provenance:
+        raise ValueError(f"{parquet_path} holds no provenance from make-index, so its cumindex is unknown")
     newest = newest_volume(archive)
     is_current = provenance.get("md5sum") == pvl.loads(fetch_label(newest, archive))["MD5_CHECKSUM"]
     built_from = provenance.get("volume", "unknown (not recorded in the file)")
