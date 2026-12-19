@@ -72,6 +72,14 @@ def fetch_label(volume: str, archive: str = ARCHIVE) -> bytes:
         return src.read()
 
 
+def read_provenance(parquet_path: str | Path) -> dict:
+    """Read the provenance that make-index embedded in a Parquet file
+
+    Returns {} for a file without it.
+    """
+    return json.loads(get_embedded_provenance(str(parquet_path)) or "{}")
+
+
 def fetch_cumindex(lbl_path: str | Path, archive: str = ARCHIVE, update: bool = False) -> bool:
     """Download the newest volume's cumulative index, unless both files are there.
 
@@ -140,7 +148,7 @@ def check(parquet_path: str, archive: str = ARCHIVE) -> bool:
     Returns:
         Whether the file is current.
     """
-    provenance = json.loads(get_embedded_provenance(parquet_path) or "{}")
+    provenance = read_provenance(parquet_path)
     newest = newest_volume(archive)
     is_current = provenance.get("md5sum") == pvl.loads(fetch_label(newest, archive))["MD5_CHECKSUM"]
     built_from = provenance.get("volume", "unknown (not recorded in the file)")

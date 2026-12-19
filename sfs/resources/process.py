@@ -12,8 +12,7 @@ import time
 import fire
 import pvl
 import sh
-from sfs.cumulative_index_archive import ARCHIVE, BUILD_FOLDER_PREFIX, fetch_cumindex, leftover_build_folders
-from sfs.utils import get_embedded_provenance
+from sfs.cumulative_index_archive import ARCHIVE, BUILD_FOLDER_PREFIX, fetch_cumindex, leftover_build_folders, read_provenance
 
 # Get the directory of the current file
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -85,7 +84,7 @@ PARQUET_FILES = ("lroc_cumulative.parquet", "lroc_cumulative_north_polar.parquet
 def _built_from(out: Path, lbl: Path) -> bool:
   """Say whether all Parquet files in out were built from the table that lbl describes"""
   md5 = pvl.load(lbl)["MD5_CHECKSUM"]
-  return all((out / _).is_file() and json.loads(get_embedded_provenance(str(out / _)) or "{}").get("md5sum") == md5 for _ in PARQUET_FILES)
+  return all((out / _).is_file() and read_provenance(out / _).get("md5sum") == md5 for _ in PARQUET_FILES)
 
 
 def run(lbl_path: str = "CUMINDEX.LBL", out_dir: str | None = None, fetch: bool = False, archive: str = ARCHIVE, clean: bool = False, update: bool = False):
