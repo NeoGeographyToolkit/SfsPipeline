@@ -307,6 +307,16 @@ class TestCumulativeIndex(unittest.TestCase):
         self.assertEqual(self.handler.requested, [])
         self.assertEqual(self.lbl.read_bytes(), (newest / "CUMINDEX.LBL").read_bytes())
 
+    def test_update_keeps_the_old_cumindex_when_the_new_one_is_corrupt(self):
+        self.call(fetch_cumindex, self.lbl, self.url)
+        old = (self.lbl.read_bytes(), self.tab.read_bytes())
+        add_volume(self.archive, "LROLRC_0002A")
+        served = self.archive / EDR_FOLDER / "LROLRC_0002A" / "INDEX" / "CUMINDEX.TAB"
+        served.write_bytes(served.read_bytes().replace(b"M3RE", b"M4RE"))
+        with self.assertRaisesRegex(RuntimeError, "does not match"):
+            self.call(fetch_cumindex, self.lbl, self.url, True)
+        self.assertEqual((self.lbl.read_bytes(), self.tab.read_bytes()), old)
+
     def test_update_db_replaces_the_footprints_of_sfs_cover_output(self):
         out = self.lbl.parent / "out"
         self.run_tool("sfs.resources.process", str(self.lbl), "--out_dir", str(out), "--fetch", "--archive", self.url)
